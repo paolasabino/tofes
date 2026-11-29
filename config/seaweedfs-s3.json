@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "tofes",
+      "credentials": [
+        {
+          "accessKey": "tofes",
+          "secretKey": "tofes-dev-secret"
+        }
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 40rem;
+  margin: 4rem auto;
+  padding: 0 1.5rem;
+}
+
+.status {
+  list-style: none;
+  padding: 0;
+}
+
+.status li {
+  padding: 0.5rem 0;
+}
+
+.ok strong::before {
+  content: "● ";
+  color: #1a7f37;
+}
+
+.err,
+.err strong::before {
+  color: #cf222e;
+}
+
+.err strong::before {
+  content: "● ";
+}

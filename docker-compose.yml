@@ -1,0 +1,61 @@
+# Optional: the whole stack in containers, for machines with a working Docker setup
+# (or to test the production image). Local development on Windows uses the native
+# setup instead — see README.md. Development credentials only.
+#
+#   docker compose up -d --build
+
+name: tofes
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://tofes:tofes@db:5432/tofes
+      S3_ENDPOINT: http://storage:8333
+      S3_REGION: us-east-1
+      S3_BUCKET: tofes
+      S3_ACCESS_KEY_ID: tofes
+      S3_SECRET_ACCESS_KEY: tofes-dev-secret
+      S3_FORCE_PATH_STYLE: "true"
+      RUST_LOG: info,tofes=debug
+    depends_on:
+      db:
+        condition: service_healthy
+      storage:
+        condition: service_started
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: tofes
+      POSTGRES_PASSWORD: tofes
+      POSTGRES_DB: tofes
+    volumes:
+      # Postgres 18+ images keep data under /var/lib/postgresql/<version>
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tofes -d tofes"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # S3-compatible object storage (SeaweedFS), S3 API on 8333.
+  storage:
+    image: chrislusf/seaweedfs:4.55
+    restart: unless-stopped
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -ip.bind=0.0.0.0
+    ports:
+      - "8333:8333"
+    volumes:
+      - storagedata:/data
+      - ./config/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+
+volumes:
+  pgdata:
+  storagedata:
