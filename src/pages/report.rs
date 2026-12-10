@@ -1,0 +1,416 @@
+//! Tela de um relatório: itens, sequência de respostas e formulários.
+
+use leptos::prelude::*;
+use leptos_router::hooks::use_params_map;
+
+use super::common::*;
+use crate::api::load_report;
+use crate::model::*;
+
+#[component]
+pub fn ReportPage() -> impl IntoView {
+    let params = use_params_map();
+    let key = move || {
+        let p = params.read();
+        (p.get("token").unwrap_or_default(), p.get("id").unwrap_or_default())
+    };
+    let data = Resource::new(key, |(token, id)| load_report(token, id));
+    view! {
+        <Suspense fallback=loading>
+            {move || Suspend::new(async move {
+                match data.await {
+                    Ok(d) => view! { <ReportView d /> }.into_any(),
+                    Err(e) => error_box(&e),
+                }
+            })}
+        </Suspense>
+    }
+}
+
+/// O que cada item precisa saber sobre a página.
+#[derive(Clone)]
+struct Ctx {
+    base: String,
+    token: String,
+    viewer: Viewer,
+    sectors: Vec<Sector>,
+    can_respond: bool,
+    can_edit_items: bool,
+}
+
+impl Ctx {
+    fn sector(&self, code: &str) -> Option<Sector> {
+        self.sectors.iter().find(|s| s.code == code).cloned()
+    }
+}
+
+#[component]
+fn ReportView(d: ReportDetail) -> impl IntoView {
+    let s = d.summary.clone();
+    let token = d.viewer.token.clone();
+    let base = format!("/a/{token}/r/{}", s.id);
+    let ctx = Ctx {
+        base: base.clone(),
+        token: token.clone(),
+        viewer: d.viewer.clone(),
+        sectors: d.sectors.clone(),
+        can_respond: d.can_respond,
+        can_edit_items: d.can_edit_items,
+    };
+    let is_gab = d.viewer.role.is_gab();
+    let is_unit = matches!(d.viewer.role, Role::Unit { .. });
+    let missing = s.items_total - s.items_answered;
+
+    let sections = ["exigencia", "odontologia", "documento"]
+        .into_iter()
+        .filter_map(|kind| {
+            let items: Vec<ItemView> = d.items.iter().filter(|i| i.kind == kind).cloned().collect();
+            if items.is_empty() {
+                return None;
+            }
+            let ctx = ctx.clone();
+            Some(view! {
+                <section class="section">
+                    <h2>{kind_label(kind)}</h2>
+                    {items
+                        .into_iter()
+                        .map(|item| view! { <ItemCard item ctx=ctx.clone() /> })
+                        .collect_view()}
+                </section>
+            })
+        })
+        .collect_view();
+
+    view! {
+        <TopBar viewer=d.viewer.clone() />
+        <main class="page">
+            <p class="crumbs">
+                <a href=format!("/a/{token}")>"← Voltar"</a>
+            </p>
+            <header class="card report-head">
+                <div>
+                    <h1>{s.unit_name.clone()}</h1>
+                    <p class="lead">{s.title.clone()}</p>
+                    <dl class="meta">
+                        {s.inspection_date.clone().map(|v| view! { <div><dt>"Vistoria"</dt><dd>{v}</dd></div> })}
+                        {s.due_date.clone().map(|v| view! { <div><dt>"Prazo"</dt><dd>{v}</dd></div> })}
+                        {(!d.memo.is_empty()).then(|| view! { <div><dt>"Memorando"</dt><dd>{d.memo.clone()}</dd></div> })}
+                        {(!d.inspectors.is_empty()).then(|| view! { <div><dt>"Fiscais"</dt><dd>{d.inspectors.clone()}</dd></div> })}
+                    </dl>
+                </div>
+                <div class="head-side">
+                    <Progress done=s.items_answered total=s.items_total />
+                    {match &s.submitted_at {
+                        Some(at) => view! { <span class="pill status-C">{format!("Finalizado em {at}")}</span> }.into_any(),
+                        None if s.items_total == 0 => view! { <span class="pill status-none">"Sem itens"</span> }.into_any(),
+                        None if missing > 0 => view! { <span class="muted">{format!("Faltam {missing} item(ns) da unidade")}</span> }.into_any(),
+                        None => view! { <span class="pill status-EA">"Todos os itens respondidos"</span> }.into_any(),
+                    }}
+                    {(s.pending_requests > 0).then(|| view! {
+                        <span class="pill status-P">{format!("{} resposta(s) de setor pendente(s)", s.pending_requests)}</span>
+                    })}
+                    {d.can_submit.then(|| view! {
+                        <ConfirmButton
+                            action=format!("{base}/finalizar")
+                            label="Finalizar e enviar"
+                            question="Finalizar o relatório? Depois disso a unidade não poderá mais alterar as respostas (os setores ainda podem responder)."
+                            class="primary"
+                        />
+                    })}
+                    {d.can_reopen.then(|| view! {
+                        <ConfirmButton
+                            action=format!("{base}/reabrir")
+                            label="Reabrir para a unidade"
+                            question="Reabrir o relatório para a unidade editar novamente?"
+                        />
+                    })}
+                    {(is_unit && !d.can_submit && s.submitted_at.is_none() && s.items_total > 0).then(|| view! {
+                        <span class="hint">"Responda todos os itens para poder finalizar."</span>
+                    })}
+                </div>
+            </header>
+
+            <div class="legend">
+                <span class="muted">"Cores: "</span>
+                <span class="chip" style=format!("--c:{UNIT_COLOR}")>"Unidade"</span>
+                {d.sectors.iter().map(|s| view! { <SectorChip sector=s.clone() /> }).collect_view()}
+            </div>
+
+            {sections}
+
+            {d.can_edit_items.then(|| view! {
+                <details class="card" id="novo-item">
+                    <summary>"Incluir item"</summary>
+                    <ItemForm action=format!("{base}/itens") with_kind=true />
+                </details>
+            })}
+
+            {is_gab.then(|| view! {
+                <div class="danger-zone">
+                    <ConfirmButton
+                        action=format!("{base}/excluir")
+                        label="Excluir relatório"
+                        question="Excluir este relatório com todos os itens, respostas e anexos? Esta ação não pode ser desfeita."
+                        class="danger small"
+                    />
+                </div>
+            })}
+        </main>
+    }
+}
+
+#[component]
+fn ItemCard(item: ItemView, ctx: Ctx) -> impl IntoView {
+    let my_sector = match &ctx.viewer.role {
+        Role::Sector(s) if !s.is_central => Some(s.code.clone()),
+        _ => None,
+    };
+    let needs_me = my_sector
+        .as_ref()
+        .is_some_and(|code| item.requests.iter().any(|r| &r.sector == code && !r.answered));
+    let has_responses = !item.responses.is_empty();
+    let answered_by_unit_or_gab = item.responses.iter().any(|r| r.from_unit_or_gab);
+    let class = if needs_me {
+        "item card needs-me"
+    } else if !answered_by_unit_or_gab {
+        "item card unanswered"
+    } else {
+        "item card"
+    };
+    let item_base = format!("{}/itens/{}", ctx.base, item.id);
+    let (finding_label, requirement_label) = match item.kind.as_str() {
+        "exigencia" => ("A) Encontrado", "B) Adequação solicitada"),
+        "odontologia" => ("Recomendação", ""),
+        _ => ("Documento", ""),
+    };
+    // A unidade responde primeiro; quem foi marcado responde em seguida.
+    let open_form = needs_me || (matches!(ctx.viewer.role, Role::Unit { .. }) && !has_responses);
+    let can_delete_item = ctx.viewer.role.is_gab() || (ctx.can_edit_items && !has_responses);
+
+    view! {
+        <article class=class id=format!("item-{}", item.id)>
+            <div class="item-head">
+                <span class="num">{item.number.clone()}</span>
+                <StatusPill status=item.status() />
+                <span class="requests">
+                    {item
+                        .requests
+                        .iter()
+                        .filter_map(|r| ctx.sector(&r.sector).map(|s| (s, r.answered)))
+                        .map(|(s, answered)| view! { <SectorChip sector=s pending=!answered /> })
+                        .collect_view()}
+                </span>
+                {needs_me.then(|| view! { <span class="pill status-P">"Sua resposta é solicitada"</span> })}
+            </div>
+            <div class="finding">
+                <p>
+                    <span class="label">{finding_label}</span>
+                    {item.finding.clone()}
+                </p>
+                {(!item.requirement.is_empty()).then(|| view! {
+                    <p><span class="label">{requirement_label}</span>{item.requirement.clone()}</p>
+                })}
+            </div>
+
+            <div class="thread">
+                {item
+                    .responses
+                    .iter()
+                    .cloned()
+                    .map(|r| view! { <ResponseCard r ctx=ctx.clone() /> })
+                    .collect_view()}
+            </div>
+
+            {ctx.can_respond.then(|| view! {
+                <ReplyForm
+                    action=format!("{item_base}/respostas")
+                    sectors=ctx.sectors.clone()
+                    open=open_form
+                    first=!has_responses
+                />
+            })}
+
+            {ctx.can_edit_items.then(|| view! {
+                <details class="edit-item">
+                    <summary>"Editar item"</summary>
+                    <ItemForm
+                        action=format!("{item_base}/editar")
+                        number=item.number.clone()
+                        finding=item.finding.clone()
+                        requirement=item.requirement.clone()
+                    />
+                    {can_delete_item.then(|| view! {
+                        <ConfirmButton
+                            action=format!("{item_base}/excluir")
+                            label="Excluir item"
+                            question="Excluir este item? As respostas e anexos dele também serão excluídos."
+                            class="danger small"
+                        />
+                    })}
+                </details>
+            })}
+        </article>
+    }
+}
+
+#[component]
+fn ResponseCard(r: ResponseView, ctx: Ctx) -> impl IntoView {
+    let delete = format!("{}/respostas/{}/excluir", ctx.base, r.id);
+    let token = ctx.token.clone();
+    view! {
+        <div class="response" style=format!("--c:{}", r.author_color)>
+            <div class="response-head">
+                <span class="author">{r.author_label.clone()}</span>
+                <span class="muted">{format!("{} · {}", r.author_name, r.created_at)}</span>
+                <StatusPill status=Some(r.status.clone()) />
+            </div>
+            <p class="body">{r.body.clone()}</p>
+            <dl class="meta small">
+                {(!r.responsible.is_empty()).then(|| view! { <div><dt>"Responsável"</dt><dd>{r.responsible.clone()}</dd></div> })}
+                {(!r.deadline.is_empty()).then(|| view! { <div><dt>"Prazo / conclusão"</dt><dd>{r.deadline.clone()}</dd></div> })}
+            </dl>
+            {(!r.marked_sectors.is_empty()).then(|| view! {
+                <p class="marked">
+                    <span class="muted">"Setores acionados: "</span>
+                    {r.marked_sectors
+                        .iter()
+                        .filter_map(|c| ctx.sector(c))
+                        .map(|s| view! { <SectorChip sector=s /> })
+                        .collect_view()}
+                </p>
+            })}
+            {(!r.attachments.is_empty()).then(|| view! {
+                <ul class="files">
+                    {r.attachments
+                        .iter()
+                        .map(|a| {
+                            let href = format!("/a/{token}/anexos/{}", a.id);
+                            view! {
+                                <li>
+                                    <a href=href target="_blank" rel="external">
+                                        {format!("📎 {}", a.file_name)}
+                                    </a>
+                                    <span class="muted">{format!(" ({})", format_size(a.size_bytes))}</span>
+                                </li>
+                            }
+                        })
+                        .collect_view()}
+                </ul>
+            })}
+            {r.can_delete.then(|| view! {
+                <ConfirmButton
+                    action=delete
+                    label="Excluir resposta"
+                    question="Excluir esta resposta e seus anexos?"
+                    class="link-btn"
+                />
+            })}
+        </div>
+    }
+}
+
+#[component]
+fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> impl IntoView {
+    let (status, set_status) = signal(String::new());
+    let show_marks = move || matches!(status.get().as_str(), "EA" | "P");
+    let summary = if first { "Responder este item" } else { "Acrescentar resposta" };
+    view! {
+        <details class="reply" open=open>
+            <summary>{summary}</summary>
+            <form method="post" action=action enctype="multipart/form-data" class="form">
+                <label>
+                    "Resposta / ação corretiva realizada ou proposta"
+                    <textarea name="resposta" rows="4" required></textarea>
+                </label>
+                <div class="row">
+                    <label class="grow">
+                        "Responsável"
+                        <input name="responsavel" placeholder="Ex.: Enfermeira da unidade, Patrimônio" />
+                    </label>
+                    <label class="grow">
+                        "Prazo previsto ou data de conclusão"
+                        <input name="prazo" placeholder="Ex.: Concluído em 16/10/2026" />
+                    </label>
+                    <label>
+                        "Situação"
+                        <select
+                            name="situacao"
+                            required
+                            on:change=move |ev| set_status.set(event_target_value(&ev))
+                        >
+                            <option value="" disabled selected>"Selecione"</option>
+                            <option value="C">"C – Concluído"</option>
+                            <option value="EA">"EA – Em andamento"</option>
+                            <option value="P">"P – Pendente"</option>
+                        </select>
+                    </label>
+                </div>
+                <fieldset class="marks" class:hidden=move || !show_marks()>
+                    <legend>"Acionar setor (opcional)"</legend>
+                    <p class="hint">
+                        "Marque o setor ao qual a demanda foi solicitada. Ele verá o item e responderá na sequência."
+                    </p>
+                    {sectors
+                        .into_iter()
+                        .filter(|s| !s.is_central)
+                        .map(|s| {
+                            view! {
+                                <label class="chip-check" style=format!("--c:{}", s.color)>
+                                    <input type="checkbox" name="setores" value=s.code />
+                                    {s.short_name}
+                                </label>
+                            }
+                        })
+                        .collect_view()}
+                </fieldset>
+                <label>
+                    "Anexos (fotos, memorandos, laudos)"
+                    <input type="file" name="anexos" multiple />
+                </label>
+                <div class="row end">
+                    <label class="grow">
+                        "Seu nome"
+                        <input name="autor" required autocomplete="name" />
+                    </label>
+                    <button type="submit" class="btn primary">"Enviar resposta"</button>
+                </div>
+            </form>
+        </details>
+    }
+}
+
+#[component]
+fn ItemForm(
+    action: String,
+    #[prop(optional)] with_kind: bool,
+    #[prop(optional)] number: String,
+    #[prop(optional)] finding: String,
+    #[prop(optional)] requirement: String,
+) -> impl IntoView {
+    view! {
+        <form method="post" action=action class="form">
+            <div class="row">
+                {with_kind.then(|| view! {
+                    <label>
+                        "Tipo"
+                        <select name="tipo">
+                            <option value="exigencia">"Exigência"</option>
+                            <option value="odontologia">"Recomendação odontológica"</option>
+                            <option value="documento">"Documento solicitado"</option>
+                        </select>
+                    </label>
+                })}
+                <label>"Número" <input name="numero" value=number size="6" /></label>
+            </div>
+            <label>
+                "O que foi apontado (A)"
+                <textarea name="encontrado" rows="3" required>{finding}</textarea>
+            </label>
+            <label>
+                "Adequação solicitada (B)"
+                <textarea name="adequacao" rows="2">{requirement}</textarea>
+            </label>
+            <button type="submit" class="btn">"Salvar item"</button>
+        </form>
+    }
+}

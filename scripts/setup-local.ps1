@@ -41,7 +41,12 @@ $user = "$env:USERDOMAIN\$env:USERNAME"
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -MultipleInstances IgnoreNew
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+# At sign-in, and every 5 minutes after that: if the task is already running nothing
+# happens (IgnoreNew); if it stopped (crash, sleep/hibernate), it starts again.
+$trigger = @(
+    New-ScheduledTaskTrigger -AtLogOn -User $user
+    New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+)
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 foreach ($t in @(@{ Name = $StorageTask; Script = 'run-storage.ps1' }, @{ Name = $AppTask; Script = 'run-app.ps1' })) {
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $Root `

@@ -11,6 +11,8 @@ pub struct AppState {
     pub leptos_options: LeptosOptions,
     pub db: PgPool,
     pub storage: Storage,
+    /// Endereço usado para montar os links de acesso mostrados no painel.
+    pub public_url: String,
 }
 
 impl AppState {

@@ -1,0 +1,56 @@
+# Respostas aos Relatórios da VISA
+
+Sistema para as unidades de saúde responderem, item por item, aos relatórios de vistoria
+da Vigilância Sanitária, com continuidade de resposta pelos setores.
+
+## Quem acessa e como
+
+Não há login: cada um recebe um **link próprio** (`/a/<código>`). O código decide o que a
+pessoa vê.
+
+| Link de           | Vê                                   | Pode                                                         |
+| ----------------- | ------------------------------------ | ------------------------------------------------------------ |
+| Unidade (CSF/CEO) | Só os relatórios da própria unidade  | Cadastrar e editar itens, responder, anexar, acionar setores, finalizar |
+| Setor             | Itens em que foi marcado + todos os relatórios | Responder (marcado ou não), anexar, acionar outro setor |
+| GAB (nível central) | Painel com tudo                    | Tudo o que a unidade faz, mais reabrir/excluir relatórios, gerar novos links |
+
+- O link da GAB aparece no log ao iniciar o app (`Painel da GAB: …`) e o painel lista os
+  links de todas as unidades e setores para copiar e enviar.
+- Se um link vazar, use **Gerar novo link** no painel: o antigo deixa de funcionar.
+
+## Fluxo
+
+1. **Cadastro do relatório** (GAB ou a própria unidade): abrir o PDF da VISA, copiar todo o
+   texto e colar no formulário. O sistema separa os itens numerados (A = encontrado,
+   B = adequação solicitada), as recomendações do consultório odontológico e os documentos
+   a encaminhar, e lê a data da vistoria e os fiscais. Itens podem ser corrigidos,
+   incluídos ou excluídos depois.
+2. **Resposta da unidade**, item por item: resposta, responsável, prazo, situação
+   (C – Concluído, EA – Em andamento, P – Pendente) e anexos (fotos, memorandos, laudos).
+3. **Acionar setor**: com situação EA ou P, aparecem os setores para marcar. O setor vê o
+   item em "Itens aguardando a sua resposta" e responde **abaixo** da resposta da unidade.
+   Nenhuma resposta substitui outra: cada uma fica registrada com autor, data e cor do setor.
+   Itens concluídos (C) não acionam setor.
+4. **Nível central**: a GAB e os setores podem responder qualquer item, mesmo sem marcação.
+5. **Finalizar**: quando todos os itens têm resposta, a unidade (ou a GAB) finaliza. Depois
+   disso a unidade não altera mais; a GAB pode reabrir.
+
+Um item conta como respondido quando tem resposta da unidade ou da GAB.
+
+## Cores
+
+| Setor                                      | Cor           |
+| ------------------------------------------ | ------------- |
+| Patrimônio                                 | laranja       |
+| Infraestrutura                             | verde         |
+| Gerência da Assistência Farmacêutica (GAF) | azul claro    |
+| Almoxarifado                               | azul escuro   |
+| Gerência de Saúde Bucal (GSB)              | amarelo       |
+| Gerência da Atenção Básica (GAB)           | rosa          |
+| Unidade                                    | cinza-azulado |
+
+## Para colocar em uso
+
+Hoje o app roda só neste computador (`127.0.0.1`). Para as unidades e setores acessarem,
+ele precisa estar num servidor (ou na rede da Secretaria) e a variável `PUBLIC_URL` deve
+apontar para o endereço público, para que os links do painel saiam corretos.

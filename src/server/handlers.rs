@@ -1,0 +1,680 @@
+//! Ações dos formulários (POST) e download de anexos.
+//!
+//! As telas enviam formulários HTML comuns para estas rotas; cada ação valida o link
+//! de acesso, grava e redireciona de volta para a página (303 See Other).
+
+use std::collections::HashMap;
+
+use axum::{
+    Form, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Multipart, Path, State, multipart::MultipartError},
+    http::{StatusCode, header},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use sqlx::types::{Uuid, chrono::NaiveDate};
+
+use super::access::{Actor, resolve};
+use super::parser::parse_report;
+use crate::state::AppState;
+
+const MAX_UPLOAD: usize = 60 * 1024 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/a/{token}/r/{id}/itens/{item}/respostas", post(add_response))
+        .route("/a/{token}/r/{id}/respostas/{response}/excluir", post(delete_response))
+        .route("/a/{token}/r/{id}/itens", post(add_item))
+        .route("/a/{token}/r/{id}/itens/{item}/editar", post(edit_item))
+        .route("/a/{token}/r/{id}/itens/{item}/excluir", post(delete_item))
+        .route("/a/{token}/r/{id}/finalizar", post(submit_report))
+        .route("/a/{token}/r/{id}/reabrir", post(reopen_report))
+        .route("/a/{token}/r/{id}/excluir", post(delete_report))
+        .route("/a/{token}/relatorios", post(create_report))
+        .route("/a/{token}/unidades", post(add_unit))
+        .route("/a/{token}/links/{kind}/{target}", post(regenerate_link))
+        .route("/a/{token}/anexos/{id}", get(download))
+        .layer(DefaultBodyLimit::max(MAX_UPLOAD))
+}
+
+// ---------- erros ----------
+
+pub struct AppError(StatusCode, String);
+
+impl AppError {
+    fn bad(msg: impl Into<String>) -> Self {
+        AppError(StatusCode::BAD_REQUEST, msg.into())
+    }
+    fn forbidden() -> Self {
+        AppError(
+            StatusCode::FORBIDDEN,
+            "Você não tem permissão para esta ação.".into(),
+        )
+    }
+    fn not_found() -> Self {
+        AppError(StatusCode::NOT_FOUND, "Não encontrado. Verifique o link.".into())
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let page = format!(
+            "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">\
+             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+             <link rel=\"stylesheet\" href=\"/pkg/tofes.css\"><title>Atenção</title></head>\
+             <body><main class=\"page narrow\"><div class=\"card notice\"><h1>Atenção</h1><p>{}</p>\
+             <p><a class=\"btn\" href=\"javascript:history.back()\">Voltar</a></p></div></main></body></html>",
+            html_escape(&self.1)
+        );
+        (self.0, Html(page)).into_response()
+    }
+}
+
+impl From<sqlx::Error> for AppError {
+    fn from(e: sqlx::Error) -> Self {
+        if matches!(e, sqlx::Error::RowNotFound) {
+            return AppError::not_found();
+        }
+        tracing::error!("database error: {e}");
+        AppError(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao acessar o banco de dados.".into())
+    }
+}
+
+impl From<anyhow::Error> for AppError {
+    fn from(e: anyhow::Error) -> Self {
+        tracing::error!("{e:#}");
+        AppError(StatusCode::INTERNAL_SERVER_ERROR, "Erro inesperado. Tente novamente.".into())
+    }
+}
+
+impl From<MultipartError> for AppError {
+    fn from(e: MultipartError) -> Self {
+        AppError::bad(format!(
+            "Não foi possível receber o formulário ({}). Arquivos podem ter no máximo {} MB no total.",
+            e.body_text(),
+            MAX_UPLOAD / 1024 / 1024
+        ))
+    }
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+type Res<T = Redirect> = Result<T, AppError>;
+
+// ---------- auxiliares ----------
+
+async fn actor(st: &AppState, token: &str) -> Res<Actor> {
+    resolve(&st.db, token).await?.ok_or_else(AppError::not_found)
+}
+
+struct ReportMeta {
+    submitted: bool,
+}
+
+/// Carrega o relatório e confere se quem acessa pode vê-lo.
+async fn report_for(st: &AppState, actor: &Actor, id: Uuid) -> Res<ReportMeta> {
+    let (unit_id, submitted) = sqlx::query_as::<_, (Uuid, bool)>(
+        "select unit_id, submitted_at is not null from reports where id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(AppError::not_found)?;
+    if !actor.can_see_unit(unit_id) {
+        return Err(AppError::not_found());
+    }
+    Ok(ReportMeta { submitted })
+}
+
+fn can_edit_items(actor: &Actor, report: &ReportMeta) -> bool {
+    actor.is_gab() || (actor.unit_id().is_some() && !report.submitted)
+}
+
+async fn item_in_report(st: &AppState, item: Uuid, report: Uuid) -> Res<()> {
+    let found = sqlx::query_scalar::<_, bool>(
+        "select exists(select 1 from items where id = $1 and report_id = $2)",
+    )
+    .bind(item)
+    .bind(report)
+    .fetch_one(&st.db)
+    .await?;
+    if found { Ok(()) } else { Err(AppError::not_found()) }
+}
+
+fn back(token: &str, id: Uuid, anchor: Option<Uuid>) -> Redirect {
+    match anchor {
+        Some(a) => Redirect::to(&format!("/a/{token}/r/{id}#item-{a}")),
+        None => Redirect::to(&format!("/a/{token}/r/{id}")),
+    }
+}
+
+fn parse_date(s: Option<&String>) -> Option<NaiveDate> {
+    s.and_then(|v| NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d").ok())
+}
+
+fn field(f: &HashMap<String, String>, name: &str) -> String {
+    f.get(name).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+fn safe_file_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let cleaned: String = base
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    let cleaned = cleaned.trim_matches('_');
+    if cleaned.is_empty() { "arquivo".into() } else { cleaned.chars().take(100).collect() }
+}
+
+async fn attachment_keys_where(st: &AppState, sql: &str, id: Uuid) -> Res<Vec<String>> {
+    Ok(sqlx::query_scalar::<_, String>(sql).bind(id).fetch_all(&st.db).await?)
+}
+
+async fn remove_objects(st: &AppState, keys: Vec<String>) {
+    for key in keys {
+        if let Err(e) = st.storage.delete(&key).await {
+            tracing::warn!("could not delete object {key}: {e}");
+        }
+    }
+}
+
+const SECTOR_CODES: &[&str] = &["patrimonio", "infraestrutura", "gaf", "almoxarifado", "gsb"];
+
+// ---------- respostas ----------
+
+struct Upload {
+    name: String,
+    content_type: String,
+    data: Vec<u8>,
+}
+
+async fn add_response(
+    State(st): State<AppState>,
+    Path((token, id, item)): Path<(String, Uuid, Uuid)>,
+    mut form: Multipart,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    let report = report_for(&st, &actor, id).await?;
+    item_in_report(&st, item, id).await?;
+    if actor.unit_id().is_some() && report.submitted {
+        return Err(AppError::bad(
+            "Este relatório já foi finalizado. Peça à Gerência da Atenção Básica para reabri-lo.",
+        ));
+    }
+
+    let mut fields: HashMap<String, String> = HashMap::new();
+    let mut marked: Vec<String> = Vec::new();
+    let mut uploads: Vec<Upload> = Vec::new();
+    while let Some(f) = form.next_field().await? {
+        let name = f.name().unwrap_or_default().to_string();
+        if name == "anexos" {
+            let file_name = f.file_name().unwrap_or_default().to_string();
+            let content_type = f
+                .content_type()
+                .unwrap_or("application/octet-stream")
+                .to_string();
+            let data = f.bytes().await?.to_vec();
+            if !file_name.is_empty() && !data.is_empty() {
+                uploads.push(Upload { name: file_name, content_type, data });
+            }
+        } else if name == "setores" {
+            let code = f.text().await?;
+            if SECTOR_CODES.contains(&code.as_str()) && !marked.contains(&code) {
+                marked.push(code);
+            }
+        } else {
+            let value = f.text().await?;
+            fields.insert(name, value);
+        }
+    }
+
+    let author = field(&fields, "autor");
+    let body = field(&fields, "resposta");
+    let status = field(&fields, "situacao");
+    if author.is_empty() || body.is_empty() {
+        return Err(AppError::bad("Preencha seu nome e a resposta."));
+    }
+    if !matches!(status.as_str(), "C" | "EA" | "P") {
+        return Err(AppError::bad("Escolha a situação: Concluído, Em andamento ou Pendente."));
+    }
+    if status == "C" {
+        marked.clear(); // demandas concluídas não acionam outros setores
+    }
+
+    let mut tx = st.db.begin().await?;
+    let response_id: Uuid = sqlx::query_scalar(
+        "insert into responses
+           (item_id, author_unit_id, author_sector, author_name, body, responsible, deadline, status, marked_sectors)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id",
+    )
+    .bind(item)
+    .bind(actor.unit_id())
+    .bind(actor.sector_code())
+    .bind(&author)
+    .bind(&body)
+    .bind(field(&fields, "responsavel"))
+    .bind(field(&fields, "prazo"))
+    .bind(&status)
+    .bind(&marked)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for (n, up) in uploads.into_iter().enumerate() {
+        let key = format!("anexos/{id}/{response_id}/{}-{}", n + 1, safe_file_name(&up.name));
+        let size = up.data.len() as i64;
+        st.storage
+            .put(&key, up.data, &up.content_type)
+            .await
+            .map_err(|e| anyhow::anyhow!("upload of {key} failed: {e}"))?;
+        sqlx::query(
+            "insert into attachments (response_id, storage_key, file_name, content_type, size_bytes)
+             values ($1, $2, $3, $4, $5)",
+        )
+        .bind(response_id)
+        .bind(&key)
+        .bind(&up.name)
+        .bind(&up.content_type)
+        .bind(size)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    for code in &marked {
+        sqlx::query(
+            "insert into sector_requests (item_id, sector) values ($1, $2)
+             on conflict (item_id, sector) do update set answered_at = null, created_at = now()",
+        )
+        .bind(item)
+        .bind(code)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    if let Some(code) = actor.sector_code() {
+        sqlx::query(
+            "update sector_requests set answered_at = now()
+             where item_id = $1 and sector = $2 and answered_at is null",
+        )
+        .bind(item)
+        .bind(code)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(back(&token, id, Some(item)))
+}
+
+async fn delete_response(
+    State(st): State<AppState>,
+    Path((token, id, response)): Path<(String, Uuid, Uuid)>,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    let report = report_for(&st, &actor, id).await?;
+    let (item, author_unit, author_sector) = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<String>)>(
+        "select p.item_id, p.author_unit_id, p.author_sector from responses p
+         join items i on i.id = p.item_id where p.id = $1 and i.report_id = $2",
+    )
+    .bind(response)
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(AppError::not_found)?;
+
+    let allowed = actor.is_gab()
+        || (author_unit.is_some() && author_unit == actor.unit_id() && !report.submitted)
+        || (author_sector.is_some() && author_sector.as_deref() == actor.sector_code());
+    if !allowed {
+        return Err(AppError::forbidden());
+    }
+
+    let keys = attachment_keys_where(
+        &st,
+        "select storage_key from attachments where response_id = $1",
+        response,
+    )
+    .await?;
+    let mut tx = st.db.begin().await?;
+    sqlx::query("delete from responses where id = $1")
+        .bind(response)
+        .execute(&mut *tx)
+        .await?;
+    // Marcações que só esta resposta fazia e que ninguém respondeu deixam de existir.
+    sqlx::query(
+        "delete from sector_requests q where q.item_id = $1 and q.answered_at is null
+         and not exists (select 1 from responses r where r.item_id = q.item_id and q.sector = any(r.marked_sectors))",
+    )
+    .bind(item)
+    .execute(&mut *tx)
+    .await?;
+    // Se o setor apagou sua única resposta, a demanda volta a ficar pendente.
+    if let Some(code) = &author_sector {
+        sqlx::query(
+            "update sector_requests set answered_at = null where item_id = $1 and sector = $2
+             and not exists (select 1 from responses where item_id = $1 and author_sector = $2)",
+        )
+        .bind(item)
+        .bind(code)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    remove_objects(&st, keys).await;
+    Ok(back(&token, id, Some(item)))
+}
+
+// ---------- itens ----------
+
+fn item_kind(f: &HashMap<String, String>) -> &'static str {
+    match f.get("tipo").map(String::as_str) {
+        Some("odontologia") => "odontologia",
+        Some("documento") => "documento",
+        _ => "exigencia",
+    }
+}
+
+async fn add_item(
+    State(st): State<AppState>,
+    Path((token, id)): Path<(String, Uuid)>,
+    Form(f): Form<HashMap<String, String>>,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    let report = report_for(&st, &actor, id).await?;
+    if !can_edit_items(&actor, &report) {
+        return Err(AppError::forbidden());
+    }
+    let finding = field(&f, "encontrado");
+    if finding.is_empty() {
+        return Err(AppError::bad("Descreva o item (o que foi apontado pela VISA)."));
+    }
+    let item: Uuid = sqlx::query_scalar(
+        "insert into items (report_id, kind, number, finding, requirement, position)
+         values ($1, $2, $3, $4, $5, (select coalesce(max(position), 0) + 1 from items where report_id = $1))
+         returning id",
+    )
+    .bind(id)
+    .bind(item_kind(&f))
+    .bind(field(&f, "numero"))
+    .bind(finding)
+    .bind(field(&f, "adequacao"))
+    .fetch_one(&st.db)
+    .await?;
+    Ok(back(&token, id, Some(item)))
+}
+
+async fn edit_item(
+    State(st): State<AppState>,
+    Path((token, id, item)): Path<(String, Uuid, Uuid)>,
+    Form(f): Form<HashMap<String, String>>,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    let report = report_for(&st, &actor, id).await?;
+    if !can_edit_items(&actor, &report) {
+        return Err(AppError::forbidden());
+    }
+    item_in_report(&st, item, id).await?;
+    let finding = field(&f, "encontrado");
+    if finding.is_empty() {
+        return Err(AppError::bad("O item precisa de uma descrição."));
+    }
+    sqlx::query("update items set number = $2, finding = $3, requirement = $4 where id = $1")
+        .bind(item)
+        .bind(field(&f, "numero"))
+        .bind(finding)
+        .bind(field(&f, "adequacao"))
+        .execute(&st.db)
+        .await?;
+    Ok(back(&token, id, Some(item)))
+}
+
+async fn delete_item(
+    State(st): State<AppState>,
+    Path((token, id, item)): Path<(String, Uuid, Uuid)>,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    let report = report_for(&st, &actor, id).await?;
+    item_in_report(&st, item, id).await?;
+    let has_responses = sqlx::query_scalar::<_, bool>(
+        "select exists(select 1 from responses where item_id = $1)",
+    )
+    .bind(item)
+    .fetch_one(&st.db)
+    .await?;
+    if !(actor.is_gab() || (can_edit_items(&actor, &report) && !has_responses)) {
+        return Err(AppError::bad(
+            "Só é possível excluir itens que ainda não têm respostas.",
+        ));
+    }
+    let keys = attachment_keys_where(
+        &st,
+        "select a.storage_key from attachments a join responses p on p.id = a.response_id where p.item_id = $1",
+        item,
+    )
+    .await?;
+    sqlx::query("delete from items where id = $1").bind(item).execute(&st.db).await?;
+    remove_objects(&st, keys).await;
+    Ok(back(&token, id, None))
+}
+
+// ---------- relatórios ----------
+
+async fn submit_report(State(st): State<AppState>, Path((token, id)): Path<(String, Uuid)>) -> Res {
+    let actor = actor(&st, &token).await?;
+    report_for(&st, &actor, id).await?;
+    if actor.unit_id().is_none() && !actor.is_gab() {
+        return Err(AppError::forbidden());
+    }
+    let missing = sqlx::query_scalar::<_, i64>(
+        "select count(*) from items i where i.report_id = $1 and not exists (
+           select 1 from responses p left join sectors s on s.code = p.author_sector
+           where p.item_id = i.id and (p.author_unit_id is not null or s.is_central))",
+    )
+    .bind(id)
+    .fetch_one(&st.db)
+    .await?;
+    if missing > 0 {
+        return Err(AppError::bad(format!(
+            "Ainda há {missing} item(ns) sem resposta da unidade. Responda todos antes de finalizar."
+        )));
+    }
+    sqlx::query("update reports set submitted_at = now() where id = $1 and submitted_at is null")
+        .bind(id)
+        .execute(&st.db)
+        .await?;
+    Ok(back(&token, id, None))
+}
+
+async fn reopen_report(State(st): State<AppState>, Path((token, id)): Path<(String, Uuid)>) -> Res {
+    let actor = actor(&st, &token).await?;
+    if !actor.is_gab() {
+        return Err(AppError::forbidden());
+    }
+    sqlx::query("update reports set submitted_at = null where id = $1")
+        .bind(id)
+        .execute(&st.db)
+        .await?;
+    Ok(back(&token, id, None))
+}
+
+async fn delete_report(State(st): State<AppState>, Path((token, id)): Path<(String, Uuid)>) -> Res {
+    let actor = actor(&st, &token).await?;
+    if !actor.is_gab() {
+        return Err(AppError::forbidden());
+    }
+    let keys = attachment_keys_where(
+        &st,
+        "select a.storage_key from attachments a join responses p on p.id = a.response_id
+         join items i on i.id = p.item_id where i.report_id = $1",
+        id,
+    )
+    .await?;
+    sqlx::query("delete from reports where id = $1").bind(id).execute(&st.db).await?;
+    remove_objects(&st, keys).await;
+    Ok(Redirect::to(&format!("/a/{token}")))
+}
+
+async fn create_report(
+    State(st): State<AppState>,
+    Path(token): Path<String>,
+    Form(f): Form<HashMap<String, String>>,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    let unit_id = match &actor {
+        Actor::Unit { id, .. } => *id,
+        _ if actor.is_gab() => f
+            .get("unidade")
+            .and_then(|v| Uuid::parse_str(v).ok())
+            .ok_or_else(|| AppError::bad("Escolha a unidade."))?,
+        _ => return Err(AppError::forbidden()),
+    };
+
+    let parsed = parse_report(&field(&f, "texto"));
+    let mut title = field(&f, "titulo");
+    if title.is_empty() {
+        title = "Relatório de Vistoria Sanitária".into();
+    }
+    let inspection_date = parse_date(f.get("data_vistoria")).or(parsed.inspection_date);
+    let mut inspectors = field(&f, "fiscais");
+    if inspectors.is_empty() {
+        inspectors = parsed.inspectors.clone().unwrap_or_default();
+    }
+
+    let mut tx = st.db.begin().await?;
+    let id: Uuid = sqlx::query_scalar(
+        "insert into reports (unit_id, title, inspection_date, due_date, memo, inspectors)
+         values ($1, $2, $3, $4, $5, $6) returning id",
+    )
+    .bind(unit_id)
+    .bind(&title)
+    .bind(inspection_date)
+    .bind(parse_date(f.get("prazo")))
+    .bind(field(&f, "memorando"))
+    .bind(&inspectors)
+    .fetch_one(&mut *tx)
+    .await?;
+    for (pos, it) in parsed.items.iter().enumerate() {
+        sqlx::query(
+            "insert into items (report_id, kind, number, finding, requirement, position)
+             values ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(it.kind)
+        .bind(&it.number)
+        .bind(&it.finding)
+        .bind(&it.requirement)
+        .bind(pos as i32 + 1)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(back(&token, id, None))
+}
+
+// ---------- unidades e links (GAB) ----------
+
+async fn add_unit(
+    State(st): State<AppState>,
+    Path(token): Path<String>,
+    Form(f): Form<HashMap<String, String>>,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    if !actor.is_gab() {
+        return Err(AppError::forbidden());
+    }
+    let name = field(&f, "nome");
+    if name.is_empty() {
+        return Err(AppError::bad("Informe o nome da unidade."));
+    }
+    let inserted = sqlx::query("insert into units (name) values ($1) on conflict (name) do nothing")
+        .bind(&name)
+        .execute(&st.db)
+        .await?;
+    if inserted.rows_affected() == 0 {
+        return Err(AppError::bad(format!("Já existe uma unidade chamada \"{name}\".")));
+    }
+    Ok(Redirect::to(&format!("/a/{token}#unidades")))
+}
+
+async fn regenerate_link(
+    State(st): State<AppState>,
+    Path((token, kind, target)): Path<(String, String, String)>,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    if !actor.is_gab() {
+        return Err(AppError::forbidden());
+    }
+    const NEW_TOKEN: &str = "replace(gen_random_uuid()::text, '-', '')";
+    let new_token: String = match kind.as_str() {
+        "unidade" => {
+            let id = Uuid::parse_str(&target).map_err(|_| AppError::not_found())?;
+            sqlx::query_scalar(&format!(
+                "update units set access_token = {NEW_TOKEN} where id = $1 returning access_token"
+            ))
+            .bind(id)
+            .fetch_one(&st.db)
+            .await?
+        }
+        "setor" => {
+            sqlx::query_scalar(&format!(
+                "update sectors set access_token = {NEW_TOKEN} where code = $1 returning access_token"
+            ))
+            .bind(&target)
+            .fetch_one(&st.db)
+            .await?
+        }
+        _ => return Err(AppError::not_found()),
+    };
+    // Se a GAB trocou o próprio link, segue pelo novo.
+    if kind == "setor" && actor.sector_code() == Some(target.as_str()) {
+        return Ok(Redirect::to(&format!("/a/{new_token}#links")));
+    }
+    Ok(Redirect::to(&format!("/a/{token}#links")))
+}
+
+// ---------- anexos ----------
+
+fn content_disposition(name: &str) -> String {
+    let encoded: String = name
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("inline; filename=\"{}\"; filename*=UTF-8''{encoded}", safe_file_name(name))
+}
+
+async fn download(
+    State(st): State<AppState>,
+    Path((token, id)): Path<(String, Uuid)>,
+) -> Result<Response, AppError> {
+    let actor = actor(&st, &token).await?;
+    let (unit_id, key, name, content_type) = sqlx::query_as::<_, (Uuid, String, String, String)>(
+        "select r.unit_id, a.storage_key, a.file_name, a.content_type from attachments a
+         join responses p on p.id = a.response_id
+         join items i on i.id = p.item_id
+         join reports r on r.id = i.report_id
+         where a.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(AppError::not_found)?;
+    if !actor.can_see_unit(unit_id) {
+        return Err(AppError::not_found());
+    }
+    let bytes = st.storage.get(&key).await.map_err(AppError::from)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_DISPOSITION, content_disposition(&name)),
+        ],
+        Body::from(bytes),
+    )
+        .into_response())
+}

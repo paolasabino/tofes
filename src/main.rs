@@ -5,10 +5,10 @@ async fn main() -> anyhow::Result<()> {
     use leptos::prelude::*;
     use leptos_axum::{LeptosRoutes, generate_route_list};
     use tofes::app::{App, shell};
-    use tofes::{config::Config, db, state::AppState, storage::Storage};
+    use tofes::{config::Config, db, server::handlers, state::AppState, storage::Storage};
     use tracing_subscriber::EnvFilter;
 
-    // Load .env when running natively; in Docker the variables come from compose.
+    // Load .env when running natively; in Docker the variables come from the environment.
     let _ = dotenvy::dotenv();
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -20,20 +20,34 @@ async fn main() -> anyhow::Result<()> {
     let conf = get_configuration(None)?;
     let leptos_options = conf.leptos_options;
     let addr = leptos_options.site_addr;
+    let public_url = config
+        .public_url
+        .clone()
+        .unwrap_or_else(|| format!("http://{addr}"));
 
     let db = db::connect(&config.database_url).await?;
     let storage = Storage::new(&config.s3).await;
     storage.ensure_bucket().await;
 
+    if let Ok(gab) =
+        sqlx::query_scalar::<_, String>("select access_token from sectors where code = 'gab'")
+            .fetch_one(&db)
+            .await
+    {
+        tracing::info!("Painel da GAB: {public_url}/a/{gab}");
+    }
+
     let state = AppState {
         leptos_options,
         db,
         storage,
+        public_url,
     };
     let routes = generate_route_list(App);
 
     let app = Router::new()
         .route("/healthz", get(health))
+        .merge(handlers::routes())
         .leptos_routes_with_context(
             &state,
             routes,

@@ -3,6 +3,10 @@
 A full-stack web app written in Rust with [Leptos](https://leptos.dev/), backed by
 PostgreSQL and S3-compatible file storage.
 
+It is used by the Gerência da Atenção Básica (Chapecó) to collect the health units' answers
+to the Vigilância Sanitária (VISA) inspection reports, with sectors answering in sequence.
+How it works: [docs/respostas-visa.md](docs/respostas-visa.md).
+
 | Piece          | Technology                                                    |
 | -------------- | ------------------------------------------------------------- |
 | UI + server    | Leptos 0.8 (server-side rendering + hydration) on Axum 0.8    |
@@ -109,4 +113,5 @@ The app reads these environment variables. Locally they come from `.env`
 | `S3_SECRET_ACCESS_KEY` | Secret key                                                     |
 | `S3_FORCE_PATH_STYLE`  | `true` for most self-hosted stores, `false` for AWS            |
 | `LEPTOS_SITE_ADDR`     | Address to listen on (`127.0.0.1:3000` for watch, `:8080` always-on, `0.0.0.0:8080` in Docker) |
+| `PUBLIC_URL`           | Address people use to reach the app, used to build the access links (default `http://<LEPTOS_SITE_ADDR>`) |
 | `RUST_LOG`             | Log filter, e.g. `info,tofes=debug`                            |

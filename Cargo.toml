@@ -15,10 +15,13 @@ serde = { version = "1", features = ["derive"] }
 # Client-only (WebAssembly) dependencies
 console_error_panic_hook = { version = "0.1", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
+web-sys = { version = "0.3", features = ["Window"] }
 
 # Server-only dependencies
 leptos_axum = { version = "0.8", optional = true }
-axum = { version = "0.8", optional = true, features = ["macros"] }
+axum = { version = "0.8", optional = true, features = ["macros", "multipart"] }
+regex = { version = "1", optional = true }
+uuid = { version = "1", optional = true, features = ["serde"] }
 tokio = { version = "1", optional = true, features = ["rt-multi-thread", "macros", "signal"] }
 sqlx = { version = "0.8", optional = true, default-features = false, features = [
     "runtime-tokio",
@@ -29,7 +32,6 @@ sqlx = { version = "0.8", optional = true, default-features = false, features = 
     "uuid",
     "chrono",
 ] }
-aws-config = { version = "1", optional = true, features = ["behavior-version-latest"] }
 aws-sdk-s3 = { version = "1", optional = true, features = ["behavior-version-latest"] }
 dotenvy = { version = "0.15", optional = true }
 tracing = { version = "0.1", optional = true }
@@ -43,12 +45,13 @@ ssr = [
     "dep:axum",
     "dep:tokio",
     "dep:sqlx",
-    "dep:aws-config",
     "dep:aws-sdk-s3",
     "dep:dotenvy",
     "dep:tracing",
     "dep:tracing-subscriber",
     "dep:anyhow",
+    "dep:regex",
+    "dep:uuid",
     "leptos/ssr",
     "leptos_meta/ssr",
     "leptos_router/ssr",

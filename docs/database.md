@@ -35,9 +35,19 @@ sqlx migrate add add_users
 
 ## Current schema
 
-| Table          | Purpose                                                |
-| -------------- | ------------------------------------------------------ |
-| `stored_files` | Metadata of files kept in S3 storage (see storage.md)  |
+| Table             | Purpose                                                                 |
+| ----------------- | ----------------------------------------------------------------------- |
+| `units`           | Health units (CSFs, CEO) and each unit's private access token           |
+| `sectors`         | Sectors (GAB is the central one), colour, order and access token        |
+| `reports`         | One VISA inspection report per unit (dates, memo, inspectors, finalised) |
+| `items`           | Report items: requirements, dental recommendations, documents          |
+| `responses`       | Append-only answer thread per item, by a unit or a sector, status C/EA/P |
+| `attachments`     | Files attached to a response (bytes in S3, see storage.md)              |
+| `sector_requests` | A sector tagged on an item, and when it answered                        |
+
+The first migration's `stored_files` table was dropped in `20261210000000_respostas_visa`.
+Migrations are checksummed: `.gitattributes` keeps `*.sql` files with LF line endings so a
+checkout on Windows doesn't change them.
 
 ## Local database
 
