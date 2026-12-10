@@ -373,7 +373,13 @@ fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> i
                 </fieldset>
                 <label>
                     "Anexos (fotos, memorandos, laudos)"
-                    <input type="file" name="anexos" multiple />
+                    <span class="hint">"PDF, Word (.doc/.docx), PNG ou JPEG."</span>
+                    <input
+                        type="file"
+                        name="anexos"
+                        multiple
+                        accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg"
+                    />
                 </label>
                 <div class="row end">
                     <label class="grow">

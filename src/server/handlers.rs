@@ -158,6 +158,19 @@ fn parse_date(s: Option<&String>) -> Option<NaiveDate> {
     s.and_then(|v| NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d").ok())
 }
 
+/// Tipos de anexo aceitos (pela extensão), com o tipo usado ao servir o arquivo.
+fn allowed_type(file_name: &str) -> Option<&'static str> {
+    let ext = file_name.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "pdf" => "application/pdf",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        _ => return None,
+    })
+}
+
 pub(super) fn field(f: &HashMap<String, String>, name: &str) -> String {
     f.get(name).map(|s| s.trim().to_string()).unwrap_or_default()
 }
@@ -215,13 +228,17 @@ async fn add_response(
         let name = f.name().unwrap_or_default().to_string();
         if name == "anexos" {
             let file_name = f.file_name().unwrap_or_default().to_string();
-            let content_type = f
-                .content_type()
-                .unwrap_or("application/octet-stream")
-                .to_string();
+            if file_name.is_empty() {
+                continue;
+            }
+            let Some(content_type) = allowed_type(&file_name) else {
+                return Err(AppError::bad(format!(
+                    "O arquivo \"{file_name}\" não é aceito. Anexe somente PDF, Word (.doc ou .docx), PNG ou JPEG."
+                )));
+            };
             let data = f.bytes().await?.to_vec();
-            if !file_name.is_empty() && !data.is_empty() {
-                uploads.push(Upload { name: file_name, content_type, data });
+            if !data.is_empty() {
+                uploads.push(Upload { name: file_name, content_type: content_type.to_string(), data });
             }
         } else if name == "setores" {
             let code = f.text().await?;

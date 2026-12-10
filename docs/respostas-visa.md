@@ -31,7 +31,7 @@ pessoa vê.
    a encaminhar, e lê a data da vistoria e os fiscais. Itens podem ser corrigidos,
    incluídos ou excluídos depois.
 2. **Resposta da unidade**, item por item: resposta, responsável, prazo, situação
-   (C – Concluído, EA – Em andamento, P – Pendente) e anexos (fotos, memorandos, laudos).
+   (C – Concluído, EA – Em andamento, P – Pendente) e anexos (fotos, memorandos, laudos) em PDF, Word (.doc/.docx), PNG ou JPEG.
 3. **Acionar setor**: com situação EA ou P, aparecem os setores para marcar. O setor vê o
    item em "Itens aguardando a sua resposta" e responde **abaixo** da resposta da unidade.
    Nenhuma resposta substitui outra: cada uma fica registrada com autor, data e cor do setor.
