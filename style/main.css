@@ -140,6 +140,9 @@ details.reply > summary, details.edit-item > summary { cursor: pointer; color: #
 details.reply[open] { background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius); padding: 0.8rem; }
 details.edit-item > summary { font-size: 0.85rem; color: var(--muted); }
 
+details.inactive { margin: 0.8rem 0; }
+details.inactive > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+
 .danger-zone { margin-top: 2rem; text-align: right; }
 
 /* ---------- formulários ---------- */

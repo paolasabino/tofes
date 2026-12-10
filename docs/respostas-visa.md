@@ -16,6 +16,11 @@ pessoa vê.
 
 - O link da GAB aparece no log ao iniciar o app (`Painel da GAB: …`) e o painel lista os
   links de todas as unidades e setores para copiar e enviar.
+- Só as unidades da rodada atual (as 17 da pasta "Relatórios VISA - 2") têm link ativo. As
+  demais continuam cadastradas, com o link desligado, em "Unidades fora desta rodada";
+  o botão **Ativar** religa o link.
+- A **Unidade de Teste** serve para treinar o fluxo completo. Ela não entra nos totais do
+  painel; ao terminar, exclua o relatório de teste.
 - Se um link vazar, use **Gerar novo link** no painel: o antigo deixa de funcionar.
 
 ## Fluxo
@@ -34,6 +39,14 @@ pessoa vê.
 4. **Nível central**: a GAB e os setores podem responder qualquer item, mesmo sem marcação.
 5. **Finalizar**: quando todos os itens têm resposta, a unidade (ou a GAB) finaliza. Depois
    disso a unidade não altera mais; a GAB pode reabrir.
+
+6. **Documento final (PDF)**: no relatório, o botão **Documento final (PDF)** abre a resposta
+   à VISA no mesmo modelo das respostas já enviadas: identificação da unidade, plano de
+   ação item por item (com as respostas dos setores como continuidade), recomendações do
+   consultório odontológico, documentos solicitados e relação de anexos com as fotos.
+   Clique em **Salvar em PDF / Imprimir** e escolha "Salvar como PDF". Endereço,
+   coordenador(a) e contato da unidade são preenchidos uma vez nessa mesma tela. Anexos
+   que não são imagem (PDF de memorandos, laudos) aparecem listados para envio junto.
 
 Um item conta como respondido quando tem resposta da unidade ou da GAB.
 

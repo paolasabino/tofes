@@ -109,20 +109,22 @@ pub async fn home(state: &AppState, actor: &Actor, token: &str) -> Result<Home> 
                 t.0 += r.items_total;
                 t.1 += r.items_answered;
             }
-            let units = sqlx::query_as::<_, (Uuid, String, String, i64, i64)>(
-                "select u.id, u.name, u.access_token, count(r.id), count(r.submitted_at)
+            let units = sqlx::query_as::<_, (Uuid, String, String, bool, bool, i64, i64)>(
+                "select u.id, u.name, u.access_token, u.active, u.is_test, count(r.id), count(r.submitted_at)
                  from units u left join reports r on r.unit_id = u.id
-                 group by u.id order by u.name",
+                 group by u.id order by u.is_test, u.name",
             )
             .fetch_all(db)
             .await?
             .into_iter()
-            .map(|(id, name, token, reports, submitted)| {
+            .map(|(id, name, token, active, is_test, reports, submitted)| {
                 let (items_total, items_answered) = totals.get(&id).copied().unwrap_or_default();
                 UnitRow {
                     id: id.to_string(),
                     name,
                     token,
+                    active,
+                    is_test,
                     reports,
                     submitted,
                     items_total,
@@ -255,8 +257,8 @@ pub async fn report_detail(
     let response_ids: Vec<Uuid> = responses.iter().map(|r| r.id).collect();
 
     let mut attachments: HashMap<Uuid, Vec<Attachment>> = HashMap::new();
-    for (id, response_id, file_name, size_bytes) in sqlx::query_as::<_, (Uuid, Uuid, String, i64)>(
-        "select id, response_id, file_name, size_bytes from attachments
+    for (id, response_id, file_name, content_type, size_bytes) in sqlx::query_as::<_, (Uuid, Uuid, String, String, i64)>(
+        "select id, response_id, file_name, content_type, size_bytes from attachments
          where response_id = any($1) order by created_at",
     )
     .bind(&response_ids)
@@ -266,6 +268,7 @@ pub async fn report_detail(
         attachments.entry(response_id).or_default().push(Attachment {
             id: id.to_string(),
             file_name,
+            content_type,
             size_bytes,
         });
     }

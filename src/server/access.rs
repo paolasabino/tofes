@@ -75,7 +75,7 @@ pub async fn resolve(db: &PgPool, token: &str) -> Result<Option<Actor>, sqlx::Er
         return Ok(None);
     }
     if let Some((id, name)) =
-        sqlx::query_as::<_, (Uuid, String)>("select id, name from units where access_token = $1")
+        sqlx::query_as::<_, (Uuid, String)>("select id, name from units where access_token = $1 and active")
             .bind(token)
             .fetch_optional(db)
             .await?

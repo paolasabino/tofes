@@ -33,6 +33,9 @@ pub fn routes() -> Router<AppState> {
         .route("/a/{token}/r/{id}/excluir", post(delete_report))
         .route("/a/{token}/relatorios", post(create_report))
         .route("/a/{token}/unidades", post(add_unit))
+        .route("/a/{token}/unidades/{id}/{action}", post(set_unit_active))
+        .route("/a/{token}/r/{id}/documento", get(super::document::page))
+        .route("/a/{token}/r/{id}/documento/dados", post(super::document::save_unit_info))
         .route("/a/{token}/links/{kind}/{target}", post(regenerate_link))
         .route("/a/{token}/anexos/{id}", get(download))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD))
@@ -43,16 +46,16 @@ pub fn routes() -> Router<AppState> {
 pub struct AppError(StatusCode, String);
 
 impl AppError {
-    fn bad(msg: impl Into<String>) -> Self {
+    pub(super) fn bad(msg: impl Into<String>) -> Self {
         AppError(StatusCode::BAD_REQUEST, msg.into())
     }
-    fn forbidden() -> Self {
+    pub(super) fn forbidden() -> Self {
         AppError(
             StatusCode::FORBIDDEN,
             "Você não tem permissão para esta ação.".into(),
         )
     }
-    fn not_found() -> Self {
+    pub(super) fn not_found() -> Self {
         AppError(StatusCode::NOT_FOUND, "Não encontrado. Verifique o link.".into())
     }
 }
@@ -102,11 +105,11 @@ fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-type Res<T = Redirect> = Result<T, AppError>;
+pub(super) type Res<T = Redirect> = Result<T, AppError>;
 
 // ---------- auxiliares ----------
 
-async fn actor(st: &AppState, token: &str) -> Res<Actor> {
+pub(super) async fn actor(st: &AppState, token: &str) -> Res<Actor> {
     resolve(&st.db, token).await?.ok_or_else(AppError::not_found)
 }
 
@@ -155,7 +158,7 @@ fn parse_date(s: Option<&String>) -> Option<NaiveDate> {
     s.and_then(|v| NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d").ok())
 }
 
-fn field(f: &HashMap<String, String>, name: &str) -> String {
+pub(super) fn field(f: &HashMap<String, String>, name: &str) -> String {
     f.get(name).map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
@@ -594,6 +597,27 @@ async fn add_unit(
     if inserted.rows_affected() == 0 {
         return Err(AppError::bad(format!("Já existe uma unidade chamada \"{name}\".")));
     }
+    Ok(Redirect::to(&format!("/a/{token}#unidades")))
+}
+
+async fn set_unit_active(
+    State(st): State<AppState>,
+    Path((token, id, action)): Path<(String, Uuid, String)>,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    if !actor.is_gab() {
+        return Err(AppError::forbidden());
+    }
+    let active = match action.as_str() {
+        "ativar" => true,
+        "desativar" => false,
+        _ => return Err(AppError::not_found()),
+    };
+    sqlx::query("update units set active = $2 where id = $1")
+        .bind(id)
+        .bind(active)
+        .execute(&st.db)
+        .await?;
     Ok(Redirect::to(&format!("/a/{token}#unidades")))
 }
 

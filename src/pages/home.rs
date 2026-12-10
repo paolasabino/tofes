@@ -201,10 +201,13 @@ fn GabPanel(
     reports: Vec<ReportSummary>,
 ) -> impl IntoView {
     let token = viewer.token.clone();
-    let with_report = units.iter().filter(|u| u.reports > 0).count();
-    let finished = units.iter().filter(|u| u.reports > 0 && u.submitted == u.reports).count();
+    let real = || units.iter().filter(|u| !u.is_test);
+    let with_report = real().filter(|u| u.reports > 0).count();
+    let finished = real().filter(|u| u.reports > 0 && u.submitted == u.reports).count();
     let pending_sectors: i64 = sectors.iter().map(|s| s.pending).sum();
-    let unit_options: Vec<(String, String)> = units.iter().map(|u| (u.id.clone(), u.name.clone())).collect();
+    let unit_options: Vec<(String, String)> =
+        units.iter().filter(|u| u.active).map(|u| (u.id.clone(), u.name.clone())).collect();
+    let (units, inactive): (Vec<UnitRow>, Vec<UnitRow>) = units.into_iter().partition(|u| u.active);
     let link = {
         let public_url = public_url.clone();
         move |t: &str| format!("{public_url}/a/{t}")
@@ -296,7 +299,7 @@ fn GabPanel(
                             .collect_view()}
                     </tbody>
                 </table>
-                <h3 id="unidades">"Unidades"</h3>
+                <h3 id="unidades">{format!("Unidades desta rodada ({})", units.iter().filter(|u| !u.is_test).count())}</h3>
                 <table class="table">
                     <thead>
                         <tr>
@@ -313,9 +316,13 @@ fn GabPanel(
                             .map(|u| {
                                 let url = link(&u.token);
                                 let regen = format!("/a/{token}/links/unidade/{}", u.id);
+                                let deactivate = format!("/a/{token}/unidades/{}/desativar", u.id);
                                 view! {
                                     <tr>
-                                        <td>{u.name}</td>
+                                        <td>
+                                            {u.name}
+                                            {u.is_test.then(|| view! { " " <span class="pill status-EA">"teste"</span> })}
+                                        </td>
                                         <td class="grow"><input class="link" readonly value=url /></td>
                                         <td><Progress done=u.items_answered total=u.items_total /></td>
                                         <td>{format!("{} de {}", u.submitted, u.reports)}</td>
@@ -326,6 +333,13 @@ fn GabPanel(
                                                 question="O link atual desta unidade deixará de funcionar. Continuar?"
                                                 class="small"
                                             />
+                                            " "
+                                            <ConfirmButton
+                                                action=deactivate
+                                                label="Desativar"
+                                                question="Desativar esta unidade? O link dela deixa de funcionar (os relatórios e respostas são mantidos)."
+                                                class="small"
+                                            />
                                         </td>
                                     </tr>
                                 }
@@ -333,6 +347,38 @@ fn GabPanel(
                             .collect_view()}
                     </tbody>
                 </table>
+                <p class="hint">
+                    "A \"Unidade de Teste\" serve para treinar: use o link dela para experimentar todos os passos. "
+                    "Ela não entra nos totais do painel; depois, exclua o relatório de teste."
+                </p>
+                {(!inactive.is_empty()).then(|| {
+                    let count = inactive.len();
+                    view! {
+                        <details class="inactive">
+                            <summary>{format!("Unidades fora desta rodada ({count}) — sem link ativo")}</summary>
+                            <table class="table">
+                                <tbody>
+                                    {inactive
+                                        .into_iter()
+                                        .map(|u| {
+                                            let activate = format!("/a/{token}/unidades/{}/ativar", u.id);
+                                            view! {
+                                                <tr>
+                                                    <td class="grow">{u.name}</td>
+                                                    <td>
+                                                        <form method="post" action=activate class="inline">
+                                                            <button type="submit" class="btn small">"Ativar"</button>
+                                                        </form>
+                                                    </td>
+                                                </tr>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </tbody>
+                            </table>
+                        </details>
+                    }
+                })}
                 <form method="post" action=format!("/a/{token}/unidades") class="form row">
                     <label class="grow">"Nova unidade" <input name="nome" required placeholder="Ex.: CSF Nova Esperança" /></label>
                     <button type="submit" class="btn">"Incluir unidade"</button>

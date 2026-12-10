@@ -71,7 +71,14 @@ impl ReportSummary {
 pub struct Attachment {
     pub id: String,
     pub file_name: String,
+    pub content_type: String,
     pub size_bytes: i64,
+}
+
+impl Attachment {
+    pub fn is_image(&self) -> bool {
+        self.content_type.starts_with("image/")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -147,6 +154,9 @@ pub struct UnitRow {
     pub id: String,
     pub name: String,
     pub token: String,
+    /// Recebe link nesta rodada; links de unidades inativas não funcionam.
+    pub active: bool,
+    pub is_test: bool,
     pub reports: i64,
     pub submitted: i64,
     pub items_total: i64,

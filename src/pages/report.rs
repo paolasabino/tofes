@@ -109,6 +109,14 @@ fn ReportView(d: ReportDetail) -> impl IntoView {
                     {(s.pending_requests > 0).then(|| view! {
                         <span class="pill status-P">{format!("{} resposta(s) de setor pendente(s)", s.pending_requests)}</span>
                     })}
+                    <a
+                        class=if s.submitted_at.is_some() { "btn primary" } else { "btn" }
+                        href=format!("{base}/documento")
+                        target="_blank"
+                        rel="external"
+                    >
+                        {if s.submitted_at.is_some() { "Documento final (PDF)" } else { "Prévia do documento final" }}
+                    </a>
                     {d.can_submit.then(|| view! {
                         <ConfirmButton
                             action=format!("{base}/finalizar")
