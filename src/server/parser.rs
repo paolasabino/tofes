@@ -69,9 +69,12 @@ pub fn parse_report(text: &str) -> ParsedReport {
         (from..lines.len()).find(|&i| pred(&upper(lines[i])))
     };
 
-    let items_start = find(0, &|l| l.contains("DESCRIÇÃO DOS ITENS"))
-        .map(|i| i + 1)
-        .unwrap_or(0);
+    // Cabeçalhos das tabelas de exigências. Alguns relatórios têm mais de uma (ex.: a
+    // segunda, "... (B) - TÉRREO", recomeça a numeração).
+    let headers: Vec<usize> = (0..lines.len())
+        .filter(|&i| upper(lines[i]).contains("DESCRIÇÃO DOS ITENS"))
+        .collect();
+    let items_start = headers.first().map(|i| i + 1).unwrap_or(0);
     let odonto_start = find(items_start, &|l| l.contains("RECOMENDAÇÕES PARA O CONSULTÓRIO"));
     let docs_start = find(items_start, &|l| {
         l.contains("ENCAMINHAR") && (l.contains("CÓPIAS") || l.contains("DOCUMENTOS"))
@@ -89,7 +92,29 @@ pub fn parse_report(text: &str) -> ParsedReport {
         .flatten()
         .min()
         .unwrap_or(lines.len());
-    out.items.extend(parse_requirements(&lines[items_start..items_end]));
+    let starts: Vec<usize> = if headers.is_empty() { vec![0] } else { headers.clone() };
+    for (k, &h) in starts.iter().enumerate() {
+        let from = if headers.is_empty() { 0 } else { h + 1 };
+        if from > items_end {
+            break;
+        }
+        let mut to = starts.get(k + 1).copied().unwrap_or(items_end).min(items_end);
+        // A linha "Item" do cabeçalho seguinte não faz parte do último item.
+        if to > from && upper(lines[to - 1]) == "ITEM" {
+            to -= 1;
+        }
+        // Texto corrido (minúsculas) depois da tabela, como observações dos fiscais.
+        let to = (from..to).find(|&i| is_prose(lines[i])).unwrap_or(to);
+        // Só as tabelas seguintes ganham o nome no número ("TÉRREO 1"); a primeira
+        // costuma trazer apenas o nome da unidade.
+        let label = if k == 0 { String::new() } else { section_label(lines[h]) };
+        for mut it in parse_requirements(&lines[from..to]) {
+            if !label.is_empty() {
+                it.number = format!("{label} {}", it.number);
+            }
+            out.items.push(it);
+        }
+    }
 
     if let Some(start) = odonto_start {
         let end = find(start + 1, &closing).unwrap_or(lines.len());
@@ -105,6 +130,66 @@ pub fn parse_report(text: &str) -> ParsedReport {
     }
 
     out
+}
+
+/// Minúsculas, sem acentos e só letras, números e espaços simples.
+fn normalize(s: &str) -> String {
+    let mapped: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'ê' | 'è' => 'e',
+            'í' | 'î' => 'i',
+            'ó' | 'ô' | 'õ' | 'ò' => 'o',
+            'ú' | 'ü' | 'û' => 'u',
+            'ç' => 'c',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect();
+    mapped.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Qual das unidades (`names`, ex.: "CSF Santo Antônio") o relatório cita no começo
+/// ("RELATÓRIO CSF SANTO ANTÔNIO", "Local: ... - CSF Santo Antônio"). Se mais de uma
+/// servir, fica a de nome mais longo; empate ou nenhuma: `None`.
+pub fn find_unit(text: &str, names: &[String]) -> Option<usize> {
+    let head: String = text.chars().take(1500).collect();
+    let head = format!(" {} ", normalize(&head));
+    let mut best: Option<(usize, usize)> = None; // (índice, tamanho)
+    let mut tie = false;
+    for (i, name) in names.iter().enumerate() {
+        let key = normalize(name);
+        let key = key.strip_prefix("csf ").unwrap_or(&key);
+        if key.is_empty() || !head.contains(&format!(" csf {key} ")) {
+            continue;
+        }
+        match best {
+            Some((_, len)) if len > key.len() => {}
+            Some((_, len)) if len == key.len() => tie = true,
+            _ => {
+                best = Some((i, key.len()));
+                tie = false;
+            }
+        }
+    }
+    if tie { None } else { best.map(|(i, _)| i) }
+}
+
+/// Nome da tabela depois de "(B) - ", ex.: "TÉRREO". Vazio na tabela principal.
+fn section_label(header: &str) -> String {
+    let Some(pos) = header.rfind("(B)") else { return String::new() };
+    header[pos + 3..]
+        .trim_matches(|c: char| c.is_whitespace() || c == '-' || c == '–' || c == ':')
+        .to_string()
+}
+
+/// Os itens da VISA são escritos em maiúsculas; uma linha com a maioria das letras
+/// minúsculas é texto corrido fora da tabela.
+fn is_prose(line: &str) -> bool {
+    let letters: Vec<char> = line.chars().filter(|c| c.is_alphabetic()).collect();
+    letters.len() >= 20 && letters.iter().filter(|c| c.is_lowercase()).count() * 2 > letters.len()
 }
 
 /// Exigências numeradas: "1", "A) ...", "B) ...", "2", ...
@@ -316,6 +401,42 @@ B); PROVIDENCIAR A IDENTIFICAÇÃO.";
         assert_eq!(r.items[1].requirement, "REALIZAR A CONFERÊNCIA DOS PRODUTOS");
         assert_eq!(r.items[2].finding, "AUSÊNCIA DE IDENTIFICAÇÃO NO ABRIGO.");
         assert_eq!(r.items[2].requirement, "PROVIDENCIAR A IDENTIFICAÇÃO.");
+    }
+
+    #[test]
+    fn finds_the_unit_named_in_the_report() {
+        let names: Vec<String> = ["CSF Sul", "CSF Santo Antônio", "CSF Paraíso/Leste", "CSF Oeste"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(find_unit("RELATÓRIO CSF SUL\nLocal: MUNICÍPIO - CSF Sul", &names), Some(0));
+        assert_eq!(find_unit("RELATÓRIO CSF SANTO ANTONIO", &names), Some(1));
+        assert_eq!(find_unit("Local: CHAPECÓ - CSF PARAÍSO/LESTE", &names), Some(2));
+        assert_eq!(find_unit("RELATÓRIO CSF SULINA", &names), None);
+        assert_eq!(find_unit("sem unidade", &names), None);
+    }
+
+    #[test]
+    fn reads_a_second_table() {
+        let text = "Item Descrição dos itens encontrados (A) e solicitações de adequação (B) - CSF ESPLANADA
+1
+A) PRESENÇA DE INFILTRAÇÕES.
+B) PROVIDENCIAR O REPARO.
+Considerando a vistoria realizada, solicita-se a adoção de medidas corretivas com urgência.
+Item
+Descrição dos itens encontrados (A) e solicitações de adequação (B) - TÉRREO
+1
+A) AUSÊNCIA DE SABONETE.
+B) PROVIDENCIAR SABONETE.
+SEGUEM AS RECOMENDAÇÕES PARA O CONSULTÓRIO ODONTOLÓGICO DA RDC 1002/2025:
+Lavatórios: As salas devem dispor de lavatório.";
+        let r = parse_report(text);
+        let req: Vec<_> = r.items.iter().filter(|i| i.kind == "exigencia").collect();
+        assert_eq!(req.len(), 2);
+        assert_eq!(req[0].number, "1");
+        assert_eq!(req[0].requirement, "PROVIDENCIAR O REPARO.");
+        assert_eq!(req[1].number, "TÉRREO 1");
+        assert_eq!(req[1].finding, "AUSÊNCIA DE SABONETE.");
     }
 
     #[test]

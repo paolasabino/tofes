@@ -129,6 +129,8 @@ pub struct ReportDetail {
     pub summary: ReportSummary,
     pub memo: String,
     pub inspectors: String,
+    /// Nome do PDF original da VISA, quando foi enviado no cadastro.
+    pub source_pdf: Option<String>,
     pub items: Vec<ItemView>,
     pub sectors: Vec<Sector>,
     /// Pode responder (unidade com relatório não finalizado, setores e GAB).

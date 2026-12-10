@@ -225,8 +225,8 @@ pub async fn report_detail(
         return Ok(None);
     }
     let submitted = row.submitted_at.is_some();
-    let (memo, inspectors) = sqlx::query_as::<_, (String, String)>(
-        "select memo, inspectors from reports where id = $1",
+    let (memo, inspectors, source_pdf) = sqlx::query_as::<_, (String, String, Option<String>)>(
+        "select memo, inspectors, source_pdf_name from reports where id = $1",
     )
     .bind(report_id)
     .fetch_one(db)
@@ -341,6 +341,7 @@ pub async fn report_detail(
         },
         memo,
         inspectors,
+        source_pdf,
         items,
         sectors: sectors(db).await?,
         can_respond: !(is_unit && submitted),

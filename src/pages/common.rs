@@ -113,15 +113,31 @@ pub fn ConfirmButton(
 #[component]
 pub fn NewReportForm(token: String, #[prop(optional)] units: Option<Vec<(String, String)>>) -> impl IntoView {
     view! {
-        <form method="post" action=format!("/a/{token}/relatorios") class="form">
+        <form
+            method="post"
+            action=format!("/a/{token}/relatorios")
+            enctype="multipart/form-data"
+            class="form"
+        >
+            <label>
+                "PDF do relatório da VISA"
+                <span class="hint">
+                    "Anexe o PDF recebido da Vigilância Sanitária. O sistema lê o relatório e separa "
+                    "as exigências, as recomendações odontológicas e os documentos solicitados; a data "
+                    "da vistoria e os fiscais também são preenchidos. Depois é possível corrigir, incluir "
+                    "ou excluir itens. O PDF fica guardado no relatório para consulta."
+                </span>
+                <input type="file" name="pdf" accept=".pdf,application/pdf" />
+            </label>
             {units
                 .map(|units| {
                     view! {
                         <label>
                             "Unidade"
-                            <select name="unidade" required>
-                                <option value="" disabled selected>
-                                    "Selecione a unidade"
+                            <span class="hint">"Se ficar em branco, o sistema identifica a unidade pelo PDF."</span>
+                            <select name="unidade">
+                                <option value="" selected>
+                                    "Identificar pelo PDF"
                                 </option>
                                 {units
                                     .into_iter()
@@ -146,16 +162,18 @@ pub fn NewReportForm(token: String, #[prop(optional)] units: Option<Vec<(String,
                 <label>"Prazo para resposta" <input type="date" name="prazo" /></label>
                 <label class="grow">"Fiscais sanitários" <input name="fiscais" /></label>
             </div>
-            <label>
-                "Texto do relatório da VISA"
-                <span class="hint">
-                    "Abra o PDF, selecione todo o texto (Ctrl+A), copie (Ctrl+C) e cole aqui. "
-                    "Os itens, as recomendações odontológicas e os documentos solicitados são "
-                    "separados automaticamente; depois é possível corrigir, incluir ou excluir itens. "
-                    "Se preferir, deixe em branco e inclua os itens um a um."
-                </span>
-                <textarea name="texto" rows="10"></textarea>
-            </label>
+            <details class="paste">
+                <summary>"Sem o PDF? Cole o texto do relatório"</summary>
+                <label>
+                    "Texto do relatório da VISA"
+                    <span class="hint">
+                        "Use quando o PDF não puder ser lido (por exemplo, se for digitalizado). Abra o PDF, "
+                        "selecione todo o texto (Ctrl+A), copie (Ctrl+C) e cole aqui. Se preferir, deixe "
+                        "em branco e inclua os itens um a um depois de cadastrar."
+                    </span>
+                    <textarea name="texto" rows="10"></textarea>
+                </label>
+            </details>
             <button type="submit" class="btn primary">
                 "Cadastrar relatório"
             </button>

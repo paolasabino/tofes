@@ -39,7 +39,7 @@ sqlx migrate add add_users
 | ----------------- | ----------------------------------------------------------------------- |
 | `units`           | Health units (CSFs, CEO) and each unit's private access token           |
 | `sectors`         | Sectors (GAB is the central one), colour, order and access token        |
-| `reports`         | One VISA inspection report per unit (dates, memo, inspectors, finalised) |
+| `reports`         | One VISA inspection report per unit (dates, memo, inspectors, finalised, original PDF) |
 | `items`           | Report items: requirements, dental recommendations, documents          |
 | `responses`       | Append-only answer thread per item, by a unit or a sector, status C/EA/P |
 | `attachments`     | Files attached to a response (bytes in S3, see storage.md)              |

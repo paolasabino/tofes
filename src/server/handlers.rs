@@ -16,7 +16,8 @@ use axum::{
 use sqlx::types::{Uuid, chrono::NaiveDate};
 
 use super::access::{Actor, resolve};
-use super::parser::parse_report;
+use super::parser::{find_unit, parse_report};
+use super::pdf_text::{has_text, pdf_text};
 use crate::state::AppState;
 
 const MAX_UPLOAD: usize = 60 * 1024 * 1024;
@@ -38,6 +39,7 @@ pub fn routes() -> Router<AppState> {
         .route("/a/{token}/r/{id}/documento/dados", post(super::document::save_unit_info))
         .route("/a/{token}/links/{kind}/{target}", post(regenerate_link))
         .route("/a/{token}/anexos/{id}", get(download))
+        .route("/a/{token}/r/{id}/original", get(download_source))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD))
 }
 
@@ -530,6 +532,13 @@ async fn delete_report(State(st): State<AppState>, Path((token, id)): Path<(Stri
         id,
     )
     .await?;
+    let source: Option<String> =
+        sqlx::query_scalar("select source_pdf_key from reports where id = $1")
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await?
+            .flatten();
+    let keys: Vec<String> = keys.into_iter().chain(source).collect();
     sqlx::query("delete from reports where id = $1").bind(id).execute(&st.db).await?;
     remove_objects(&st, keys).await;
     Ok(Redirect::to(&format!("/a/{token}")))
@@ -538,19 +547,87 @@ async fn delete_report(State(st): State<AppState>, Path((token, id)): Path<(Stri
 async fn create_report(
     State(st): State<AppState>,
     Path(token): Path<String>,
-    Form(f): Form<HashMap<String, String>>,
+    mut form: Multipart,
 ) -> Res {
     let actor = actor(&st, &token).await?;
-    let unit_id = match &actor {
-        Actor::Unit { id, .. } => *id,
-        _ if actor.is_gab() => f
-            .get("unidade")
-            .and_then(|v| Uuid::parse_str(v).ok())
-            .ok_or_else(|| AppError::bad("Escolha a unidade."))?,
+    let mut f: HashMap<String, String> = HashMap::new();
+    let mut pdf: Option<Upload> = None;
+    while let Some(field) = form.next_field().await? {
+        let name = field.name().unwrap_or_default().to_string();
+        if name == "pdf" {
+            let file_name = field.file_name().unwrap_or_default().to_string();
+            let data = field.bytes().await?.to_vec();
+            if file_name.is_empty() || data.is_empty() {
+                continue;
+            }
+            if !data.starts_with(b"%PDF") {
+                return Err(AppError::bad(format!(
+                    "O arquivo \"{file_name}\" não é um PDF. Envie o PDF do relatório da VISA."
+                )));
+            }
+            pdf = Some(Upload { name: file_name, content_type: "application/pdf".into(), data });
+        } else {
+            f.insert(name, field.text().await?);
+        }
+    }
+    // O texto colado tem prioridade; sem ele, lê o PDF.
+    let mut text = field(&f, "texto");
+    if text.is_empty()
+        && let Some(up) = &pdf
+    {
+        let data = up.data.clone();
+        let extracted = tokio::task::spawn_blocking(move || pdf_text(&data))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if !has_text(&extracted) {
+            return Err(AppError::bad(
+                "Não foi possível ler o texto deste PDF. Ele parece ser digitalizado (uma imagem do papel). \
+                 Cadastre de novo colando o texto do relatório ou, depois de cadastrar, inclua os itens um a um.",
+            ));
+        }
+        text = extracted;
+    }
+    let parsed = parse_report(&text);
+
+    // A unidade escrita no relatório ("RELATÓRIO CSF SUL") confere com a escolhida.
+    let units: Vec<(Uuid, String)> =
+        sqlx::query_as("select id, name from units where active order by name")
+            .fetch_all(&st.db)
+            .await?;
+    let names: Vec<String> = units.iter().map(|(_, n)| n.clone()).collect();
+    let detected = find_unit(&text, &names).map(|i| units[i].clone());
+    let chosen = match &actor {
+        Actor::Unit { id, .. } => Some(*id),
+        _ if actor.is_gab() => f.get("unidade").and_then(|v| Uuid::parse_str(v).ok()),
         _ => return Err(AppError::forbidden()),
     };
+    // A Unidade de Teste aceita o PDF de qualquer unidade, para experimentar o sistema.
+    let chosen_is_test: bool = match chosen {
+        Some(c) => sqlx::query_scalar("select is_test from units where id = $1")
+            .bind(c)
+            .fetch_optional(&st.db)
+            .await?
+            .unwrap_or(false),
+        None => false,
+    };
+    let unit_id = match (chosen, &detected) {
+        (Some(c), Some((d, d_name))) if c != *d && !chosen_is_test => {
+            let c_name: String = sqlx::query_scalar("select name from units where id = $1")
+                .bind(c)
+                .fetch_optional(&st.db)
+                .await?
+                .unwrap_or_default();
+            return Err(AppError::bad(format!(
+                "Este relatório é do {d_name}, mas foi escolhida a unidade {c_name}. Confira a unidade e envie de novo."
+            )));
+        }
+        (Some(c), _) => c,
+        (None, Some((d, _))) => *d,
+        (None, None) => return Err(AppError::bad("Escolha a unidade do relatório.")),
+    };
 
-    let parsed = parse_report(&field(&f, "texto"));
     let mut title = field(&f, "titulo");
     if title.is_empty() {
         title = "Relatório de Vistoria Sanitária".into();
@@ -574,6 +651,19 @@ async fn create_report(
     .bind(&inspectors)
     .fetch_one(&mut *tx)
     .await?;
+    if let Some(up) = pdf {
+        let key = format!("relatorios/{id}/{}", safe_file_name(&up.name));
+        st.storage
+            .put(&key, up.data, &up.content_type)
+            .await
+            .map_err(|e| anyhow::anyhow!("upload of {key} failed: {e}"))?;
+        sqlx::query("update reports set source_pdf_key = $2, source_pdf_name = $3 where id = $1")
+            .bind(id)
+            .bind(&key)
+            .bind(&up.name)
+            .execute(&mut *tx)
+            .await?;
+    }
     for (pos, it) in parsed.items.iter().enumerate() {
         sqlx::query(
             "insert into items (report_id, kind, number, finding, requirement, position)
@@ -713,6 +803,36 @@ async fn download(
     Ok((
         [
             (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_DISPOSITION, content_disposition(&name)),
+        ],
+        Body::from(bytes),
+    )
+        .into_response())
+}
+
+/// PDF original do relatório da VISA, enviado no cadastro.
+async fn download_source(
+    State(st): State<AppState>,
+    Path((token, id)): Path<(String, Uuid)>,
+) -> Result<Response, AppError> {
+    let actor = actor(&st, &token).await?;
+    let (unit_id, key, name) = sqlx::query_as::<_, (Uuid, Option<String>, Option<String>)>(
+        "select unit_id, source_pdf_key, source_pdf_name from reports where id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(AppError::not_found)?;
+    let (Some(key), Some(name)) = (key, name) else {
+        return Err(AppError::not_found());
+    };
+    if !actor.can_see_unit(unit_id) {
+        return Err(AppError::not_found());
+    }
+    let bytes = st.storage.get(&key).await.map_err(AppError::from)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
             (header::CONTENT_DISPOSITION, content_disposition(&name)),
         ],
         Body::from(bytes),

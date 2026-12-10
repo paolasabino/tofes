@@ -96,6 +96,16 @@ fn ReportView(d: ReportDetail) -> impl IntoView {
                         {s.due_date.clone().map(|v| view! { <div><dt>"Prazo"</dt><dd>{v}</dd></div> })}
                         {(!d.memo.is_empty()).then(|| view! { <div><dt>"Memorando"</dt><dd>{d.memo.clone()}</dd></div> })}
                         {(!d.inspectors.is_empty()).then(|| view! { <div><dt>"Fiscais"</dt><dd>{d.inspectors.clone()}</dd></div> })}
+                        {d.source_pdf.clone().map(|name| view! {
+                            <div>
+                                <dt>"Relatório da VISA"</dt>
+                                <dd>
+                                    <a href=format!("{base}/original") target="_blank" rel="external">
+                                        {format!("📄 {name}")}
+                                    </a>
+                                </dd>
+                            </div>
+                        })}
                     </dl>
                 </div>
                 <div class="head-side">

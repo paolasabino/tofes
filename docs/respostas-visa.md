@@ -25,11 +25,19 @@ pessoa vê.
 
 ## Fluxo
 
-1. **Cadastro do relatório** (GAB ou a própria unidade): abrir o PDF da VISA, copiar todo o
-   texto e colar no formulário. O sistema separa os itens numerados (A = encontrado,
-   B = adequação solicitada), as recomendações do consultório odontológico e os documentos
-   a encaminhar, e lê a data da vistoria e os fiscais. Itens podem ser corrigidos,
-   incluídos ou excluídos depois.
+1. **Cadastro do relatório** (GAB ou a própria unidade): anexar o PDF recebido da VISA.
+   O sistema lê o PDF e separa os itens numerados (A = encontrado, B = adequação
+   solicitada), as recomendações do consultório odontológico e os documentos a encaminhar,
+   e lê a data da vistoria e os fiscais. Quando o relatório tem uma segunda tabela (ex.:
+   "TÉRREO"), os itens dela ficam numerados "TÉRREO 1", "TÉRREO 2"... Itens podem ser
+   corrigidos, incluídos ou excluídos depois.
+   - A unidade é identificada pelo PDF ("RELATÓRIO CSF SUL"); se a escolhida for outra, o
+     cadastro é recusado para o relatório não ir para a unidade errada. A Unidade de Teste
+     aceita o PDF de qualquer unidade.
+   - O PDF original fica guardado e aparece no topo do relatório ("Relatório da VISA").
+   - PDF digitalizado (imagem do papel) não tem texto para ler: o sistema avisa, e o
+     relatório pode ser cadastrado colando o texto ("Sem o PDF? Cole o texto do
+     relatório") ou incluindo os itens um a um.
 2. **Resposta da unidade**, item por item: resposta, responsável, prazo, situação
    (C – Concluído, EA – Em andamento, P – Pendente) e anexos (fotos, memorandos, laudos) em PDF, Word (.doc/.docx), PNG ou JPEG.
 3. **Acionar setor**: com situação EA ou P, aparecem os setores para marcar. O setor vê o

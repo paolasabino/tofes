@@ -5,6 +5,7 @@ pub mod access;
 pub mod document;
 pub mod handlers;
 pub mod parser;
+pub mod pdf_text;
 pub mod queries;
 
 use sqlx::types::chrono::{DateTime, FixedOffset, NaiveDate, Utc};

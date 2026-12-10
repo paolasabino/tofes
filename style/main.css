@@ -142,6 +142,8 @@ details.edit-item > summary { font-size: 0.85rem; color: var(--muted); }
 
 details.inactive { margin: 0.8rem 0; }
 details.inactive > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+details.paste > summary { cursor: pointer; color: var(--muted); font-weight: 600; margin: 0.3rem 0; }
+details.paste[open] > summary { margin-bottom: 0.6rem; }
 
 .danger-zone { margin-top: 2rem; text-align: right; }
 
