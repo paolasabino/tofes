@@ -403,8 +403,8 @@ async fn add_item(
     Form(f): Form<HashMap<String, String>>,
 ) -> Res {
     let actor = actor(&st, &token).await?;
-    let report = report_for(&st, &actor, id).await?;
-    if !can_edit_items(&actor, &report) {
+    report_for(&st, &actor, id).await?;
+    if !actor.is_gab() {
         return Err(AppError::forbidden());
     }
     let finding = field(&f, "encontrado");

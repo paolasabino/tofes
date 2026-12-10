@@ -167,7 +167,9 @@ fn ReportView(d: ReportDetail) -> impl IntoView {
 
             {sections}
 
-            {d.can_edit_items.then(|| view! {
+            // Incluir item: só a GAB (para relatórios digitalizados ou item que a leitura
+            // do PDF não pegou). A unidade responde apenas aos itens da VISA.
+            {is_gab.then(|| view! {
                 <details class="card" id="novo-item">
                     <summary>"Incluir item"</summary>
                     <ItemForm action=format!("{base}/itens") with_kind=true />
