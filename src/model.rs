@@ -186,6 +186,8 @@ pub enum Home {
     },
     Gab {
         viewer: Viewer,
+        /// Itens em que alguma unidade ou setor acionou a GAB.
+        requests: Vec<PendingRequest>,
         public_url: String,
         units: Vec<UnitRow>,
         sectors: Vec<SectorRow>,

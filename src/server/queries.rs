@@ -155,8 +155,10 @@ pub async fn home(state: &AppState, actor: &Actor, token: &str) -> Result<Home> 
                 answered,
             })
             .collect();
+            let requests = sector_requests(db, "gab").await?;
             Ok(Home::Gab {
                 viewer,
+                requests,
                 public_url: state.public_url.clone(),
                 units,
                 sectors,

@@ -22,8 +22,8 @@ pub fn HomePage() -> impl IntoView {
                     Ok(Home::Sector { viewer, requests, reports }) => {
                         view! { <SectorHome viewer requests reports /> }.into_any()
                     }
-                    Ok(Home::Gab { viewer, public_url, units, sectors, reports }) => {
-                        view! { <GabPanel viewer public_url units sectors reports /> }.into_any()
+                    Ok(Home::Gab { viewer, requests, public_url, units, sectors, reports }) => {
+                        view! { <GabPanel viewer requests public_url units sectors reports /> }.into_any()
                     }
                     Err(e) => error_box(&e),
                 }
@@ -133,6 +133,43 @@ fn UnitHome(viewer: Viewer, reports: Vec<ReportSummary>) -> impl IntoView {
     }
 }
 
+/// Itens em que o setor (ou a GAB) foi acionado.
+#[component]
+fn RequestTable(token: String, requests: Vec<PendingRequest>) -> impl IntoView {
+    view! {
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>"Unidade"</th>
+                    <th>"Item"</th>
+                    <th>"Apontamento"</th>
+                    <th>"Marcado em"</th>
+                    <th>"Respondido em"</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                {requests
+                    .into_iter()
+                    .map(|r| {
+                        let href = format!("/a/{token}/r/{}#item-{}", r.report_id, r.item_id);
+                        view! {
+                            <tr>
+                                <td>{r.unit_name}</td>
+                                <td class="num">{r.item_number}</td>
+                                <td class="clip">{r.finding}</td>
+                                <td>{r.requested_at}</td>
+                                <td>{r.answered_at.unwrap_or_default()}</td>
+                                <td><a class="btn small" href=href>"Abrir"</a></td>
+                            </tr>
+                        }
+                    })
+                    .collect_view()}
+            </tbody>
+        </table>
+    }
+}
+
 #[component]
 fn SectorHome(viewer: Viewer, requests: Vec<PendingRequest>, reports: Vec<ReportSummary>) -> impl IntoView {
     let token = viewer.token.clone();
@@ -141,34 +178,6 @@ fn SectorHome(viewer: Viewer, requests: Vec<PendingRequest>, reports: Vec<Report
     let sector = match &viewer.role {
         Role::Sector(s) => s.clone(),
         Role::Unit { .. } => unreachable!(),
-    };
-    let row = {
-        let token = token.clone();
-        move |r: PendingRequest| {
-            let href = format!("/a/{token}/r/{}#item-{}", r.report_id, r.item_id);
-            view! {
-                <tr>
-                    <td>{r.unit_name}</td>
-                    <td class="num">{r.item_number}</td>
-                    <td class="clip">{r.finding}</td>
-                    <td>{r.requested_at}</td>
-                    <td>{r.answered_at.unwrap_or_default()}</td>
-                    <td><a class="btn small" href=href>"Abrir"</a></td>
-                </tr>
-            }
-        }
-    };
-    let head = || view! {
-        <thead>
-            <tr>
-                <th>"Unidade"</th>
-                <th>"Item"</th>
-                <th>"Apontamento"</th>
-                <th>"Marcado em"</th>
-                <th>"Respondido em"</th>
-                <th></th>
-            </tr>
-        </thead>
     };
     let pending_count = pending.len();
     let answered_count = answered.len();
@@ -184,21 +193,12 @@ fn SectorHome(viewer: Viewer, requests: Vec<PendingRequest>, reports: Vec<Report
                 {if pending.is_empty() {
                     view! { <p class="muted">"Nenhuma demanda pendente no momento."</p> }.into_any()
                 } else {
-                    view! {
-                        <table class="table">
-                            {head()}
-                            <tbody>{pending.into_iter().map(row.clone()).collect_view()}</tbody>
-                        </table>
-                    }
-                        .into_any()
+                    view! { <RequestTable token=token.clone() requests=pending /> }.into_any()
                 }}
             </section>
             <details class="card">
                 <summary>{format!("Já respondidos ({answered_count})")}</summary>
-                <table class="table">
-                    {head()}
-                    <tbody>{answered.into_iter().map(row).collect_view()}</tbody>
-                </table>
+                <RequestTable token=token.clone() requests=answered />
             </details>
             <details class="card">
                 <summary>"Todos os relatórios"</summary>
@@ -214,6 +214,7 @@ fn SectorHome(viewer: Viewer, requests: Vec<PendingRequest>, reports: Vec<Report
 #[component]
 fn GabPanel(
     viewer: Viewer,
+    requests: Vec<PendingRequest>,
     public_url: String,
     units: Vec<UnitRow>,
     sectors: Vec<SectorRow>,
@@ -223,7 +224,14 @@ fn GabPanel(
     let real = || units.iter().filter(|u| !u.is_test);
     let with_report = real().filter(|u| u.reports > 0).count();
     let finished = real().filter(|u| u.reports > 0 && u.submitted == u.reports).count();
-    let pending_sectors: i64 = sectors.iter().map(|s| s.pending).sum();
+    let pending_sectors: i64 = sectors.iter().filter(|s| !s.sector.is_central).map(|s| s.pending).sum();
+    let gab_pending: Vec<PendingRequest> =
+        requests.into_iter().filter(|r| r.answered_at.is_none()).collect();
+    let gab_color = sectors
+        .iter()
+        .find(|s| s.sector.is_central)
+        .map(|s| s.sector.color.clone())
+        .unwrap_or_default();
     let unit_options: Vec<(String, String)> =
         units.iter().filter(|u| u.active).map(|u| (u.id.clone(), u.name.clone())).collect();
     let (units, inactive): (Vec<UnitRow>, Vec<UnitRow>) = units.into_iter().partition(|u| u.active);
@@ -236,6 +244,14 @@ fn GabPanel(
         <TopBar viewer />
         <main class="page wide">
             <h1>"Painel da Gerência da Atenção Básica"</h1>
+
+            {(!gab_pending.is_empty()).then(|| view! {
+                <section class="card accent" style=format!("--c:{gab_color}")>
+                    <h2>{format!("Itens aguardando a resposta da GAB ({})", gab_pending.len())}</h2>
+                    <p class="muted">"Itens em que a unidade ou um setor acionou a Gerência da Atenção Básica."</p>
+                    <RequestTable token=token.clone() requests=gab_pending.clone() />
+                </section>
+            })}
 
             <div class="stats">
                 <div class="stat">

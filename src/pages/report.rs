@@ -209,6 +209,13 @@ fn ItemCard(item: ItemView, ctx: Ctx) -> impl IntoView {
         "item card"
     };
     let item_base = format!("{}/itens/{}", ctx.base, item.id);
+    // Quem responde não aciona a si mesmo.
+    let reply_sectors: Vec<Sector> = ctx
+        .sectors
+        .iter()
+        .filter(|s| !matches!(&ctx.viewer.role, Role::Sector(me) if me.code == s.code))
+        .cloned()
+        .collect();
     let (finding_label, requirement_label) = match item.kind.as_str() {
         "exigencia" => ("A) Encontrado", "B) Adequação solicitada"),
         "odontologia" => ("Recomendação", ""),
@@ -255,7 +262,7 @@ fn ItemCard(item: ItemView, ctx: Ctx) -> impl IntoView {
             {ctx.can_respond.then(|| view! {
                 <ReplyForm
                     action=format!("{item_base}/respostas")
-                    sectors=ctx.sectors.clone()
+                    sectors=reply_sectors.clone()
                     open=open_form
                     first=!has_responses
                 />
@@ -298,7 +305,7 @@ fn ResponseCard(r: ResponseView, ctx: Ctx) -> impl IntoView {
             <p class="body">{r.body.clone()}</p>
             <dl class="meta small">
                 {(!r.responsible.is_empty()).then(|| view! { <div><dt>"Responsável"</dt><dd>{r.responsible.clone()}</dd></div> })}
-                {(!r.deadline.is_empty()).then(|| view! { <div><dt>"Prazo / conclusão"</dt><dd>{r.deadline.clone()}</dd></div> })}
+                {(!r.deadline.is_empty()).then(|| view! { <div><dt>"Data"</dt><dd>{r.deadline.clone()}</dd></div> })}
             </dl>
             {(!r.marked_sectors.is_empty()).then(|| view! {
                 <p class="marked">
@@ -340,15 +347,35 @@ fn ResponseCard(r: ResponseView, ctx: Ctx) -> impl IntoView {
     }
 }
 
+/// Digita a data já com as barras: "16102026" vira "16/10/2026".
+fn mask_date(raw: &str) -> String {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).take(8).collect();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i == 2 || i == 4 {
+            out.push('/');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[component]
 fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> impl IntoView {
     let (status, set_status) = signal(String::new());
+    let (date, set_date) = signal(String::new());
     let show_marks = move || matches!(status.get().as_str(), "EA" | "P");
+    let date_label = move || match status.get().as_str() {
+        "C" => "Concluído em",
+        "EA" | "P" => "Solicitado em",
+        _ => "Data",
+    };
     let summary = if first { "Responder este item" } else { "Acrescentar resposta" };
     view! {
         <details class="reply" open=open>
             <summary>{summary}</summary>
             <form method="post" action=action enctype="multipart/form-data" class="form">
+                <p class="hint">"Todos os campos são obrigatórios, exceto os anexos."</p>
                 <label>
                     "Resposta / ação corretiva realizada ou proposta"
                     <textarea name="resposta" rows="4" required></textarea>
@@ -356,11 +383,7 @@ fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> i
                 <div class="row">
                     <label class="grow">
                         "Responsável"
-                        <input name="responsavel" placeholder="Ex.: Enfermeira da unidade, Patrimônio" />
-                    </label>
-                    <label class="grow">
-                        "Prazo previsto ou data de conclusão"
-                        <input name="prazo" placeholder="Ex.: Concluído em 16/10/2026" />
+                        <input name="responsavel" required placeholder="Ex.: Enfermeira da unidade, Patrimônio" />
                     </label>
                     <label>
                         "Situação"
@@ -375,6 +398,20 @@ fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> i
                             <option value="P">"P – Pendente"</option>
                         </select>
                     </label>
+                    <label class:hidden=move || status.get().is_empty()>
+                        {date_label}
+                        <input
+                            name="data"
+                            required
+                            inputmode="numeric"
+                            placeholder="dd/mm/aaaa"
+                            maxlength="10"
+                            pattern="[0-9]{2}/[0-9]{2}/[0-9]{4}"
+                            title="Use o formato dd/mm/aaaa"
+                            prop:value=date
+                            on:input=move |ev| set_date.set(mask_date(&event_target_value(&ev)))
+                        />
+                    </label>
                 </div>
                 <fieldset class="marks" class:hidden=move || !show_marks()>
                     <legend>"Acionar setor (opcional)"</legend>
@@ -383,7 +420,6 @@ fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> i
                     </p>
                     {sectors
                         .into_iter()
-                        .filter(|s| !s.is_central)
                         .map(|s| {
                             view! {
                                 <label class="chip-check" style=format!("--c:{}", s.color)>
@@ -395,7 +431,7 @@ fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> i
                         .collect_view()}
                 </fieldset>
                 <label>
-                    "Anexos (fotos, memorandos, laudos)"
+                    "Anexos (fotos, memorandos, laudos) – opcional"
                     <span class="hint">"PDF, Word (.doc/.docx), PNG ou JPEG."</span>
                     <input
                         type="file"

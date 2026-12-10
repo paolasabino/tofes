@@ -38,10 +38,14 @@ pessoa vê.
    - PDF digitalizado (imagem do papel) não tem texto para ler: o sistema avisa, e o
      relatório pode ser cadastrado colando o texto ("Sem o PDF? Cole o texto do
      relatório") ou incluindo os itens um a um.
-2. **Resposta da unidade**, item por item: resposta, responsável, prazo, situação
-   (C – Concluído, EA – Em andamento, P – Pendente) e anexos (fotos, memorandos, laudos) em PDF, Word (.doc/.docx), PNG ou JPEG.
-3. **Acionar setor**: com situação EA ou P, aparecem os setores para marcar. O setor vê o
-   item em "Itens aguardando a sua resposta" e responde **abaixo** da resposta da unidade.
+2. **Resposta da unidade**, item por item. Obrigatórios: resposta, responsável, situação
+   (C – Concluído, EA – Em andamento, P – Pendente), data e nome de quem responde. A data
+   depende da situação: **Concluído em** dd/mm/aaaa (C) ou **Solicitado em** dd/mm/aaaa
+   (EA/P); não pode ser depois de hoje. Anexos são opcionais (fotos, memorandos, laudos)
+   em PDF, Word (.doc/.docx), PNG ou JPEG.
+3. **Acionar setor**: com situação EA ou P, aparecem os setores para marcar, inclusive a
+   GAB. O setor vê o item em "Itens aguardando a sua resposta" (a GAB, no topo do painel,
+   em "Itens aguardando a resposta da GAB") e responde **abaixo** da resposta da unidade.
    Nenhuma resposta substitui outra: cada uma fica registrada com autor, data e cor do setor.
    Itens concluídos (C) não acionam setor.
 4. **Nível central**: a GAB e os setores podem responder qualquer item, mesmo sem marcação.

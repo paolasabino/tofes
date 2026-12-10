@@ -104,7 +104,9 @@ pub fn parse_report(text: &str) -> ParsedReport {
             to -= 1;
         }
         // Texto corrido (minúsculas) depois da tabela, como observações dos fiscais.
-        let to = (from..to).find(|&i| is_prose(lines[i])).unwrap_or(to);
+        // (só depois do primeiro item, para não cortar cabeçalhos com minúsculas).
+        let first_item = (from..to).find(|&i| ITEM_START.is_match(lines[i])).unwrap_or(to);
+        let to = (first_item..to).find(|&i| is_prose(lines[i])).unwrap_or(to);
         // Só as tabelas seguintes ganham o nome no número ("TÉRREO 1"); a primeira
         // costuma trazer apenas o nome da unidade.
         let label = if k == 0 { String::new() } else { section_label(lines[h]) };
@@ -414,6 +416,17 @@ B); PROVIDENCIAR A IDENTIFICAÇÃO.";
         assert_eq!(find_unit("Local: CHAPECÓ - CSF PARAÍSO/LESTE", &names), Some(2));
         assert_eq!(find_unit("RELATÓRIO CSF SULINA", &names), None);
         assert_eq!(find_unit("sem unidade", &names), None);
+    }
+
+    #[test]
+    fn mixed_case_lines_before_the_items_are_kept_out_of_the_cut() {
+        let text = "Local: Município de Chapecó - CSF Sul, sem cabeçalho da tabela
+1
+A) ITEM DE TESTE.
+B) CORRIGIR.";
+        let r = parse_report(text);
+        assert_eq!(r.items.len(), 1);
+        assert_eq!(r.items[0].requirement, "CORRIGIR.");
     }
 
     #[test]

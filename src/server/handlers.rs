@@ -199,7 +199,7 @@ async fn remove_objects(st: &AppState, keys: Vec<String>) {
     }
 }
 
-const SECTOR_CODES: &[&str] = &["patrimonio", "infraestrutura", "gaf", "almoxarifado", "gsb"];
+const SECTOR_CODES: &[&str] = &["gab", "patrimonio", "infraestrutura", "gaf", "almoxarifado", "gsb"];
 
 // ---------- respostas ----------
 
@@ -255,15 +255,29 @@ async fn add_response(
 
     let author = field(&fields, "autor");
     let body = field(&fields, "resposta");
+    let responsible = field(&fields, "responsavel");
     let status = field(&fields, "situacao");
-    if author.is_empty() || body.is_empty() {
-        return Err(AppError::bad("Preencha seu nome e a resposta."));
+    if author.is_empty() || body.is_empty() || responsible.is_empty() {
+        return Err(AppError::bad("Preencha a resposta, o responsável e o seu nome."));
     }
     if !matches!(status.as_str(), "C" | "EA" | "P") {
         return Err(AppError::bad("Escolha a situação: Concluído, Em andamento ou Pendente."));
     }
+    let date_label = if status == "C" { "Concluído em" } else { "Solicitado em" };
+    let date = NaiveDate::parse_from_str(field(&fields, "data").trim(), "%d/%m/%Y")
+        .map_err(|_| AppError::bad(format!("Informe a data ({date_label}) no formato dd/mm/aaaa.")))?;
+    let today = sqlx::types::chrono::Utc::now()
+        .with_timezone(&sqlx::types::chrono::FixedOffset::west_opt(3 * 3600).unwrap())
+        .date_naive();
+    if date > today {
+        return Err(AppError::bad(format!("A data ({date_label}) não pode ser depois de hoje.")));
+    }
+    let deadline = format!("{date_label} {}", date.format("%d/%m/%Y"));
     if status == "C" {
         marked.clear(); // demandas concluídas não acionam outros setores
+    }
+    if let Some(me) = actor.sector_code() {
+        marked.retain(|c| c != me); // quem responde não aciona a si mesmo
     }
 
     let mut tx = st.db.begin().await?;
@@ -277,8 +291,8 @@ async fn add_response(
     .bind(actor.sector_code())
     .bind(&author)
     .bind(&body)
-    .bind(field(&fields, "responsavel"))
-    .bind(field(&fields, "prazo"))
+    .bind(&responsible)
+    .bind(&deadline)
     .bind(&status)
     .bind(&marked)
     .fetch_one(&mut *tx)
