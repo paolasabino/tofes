@@ -192,3 +192,5 @@ form.inline { display: inline; }
   body, :root { background: #fff; }
   .card { break-inside: avoid; }
 }
+.row-action { margin-top: 0.4rem; }
+.row-action .btn { white-space: nowrap; }

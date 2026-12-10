@@ -61,10 +61,24 @@ fn ReportList(token: String, reports: Vec<ReportSummary>, show_unit: bool) -> im
                             (None, true) => view! { <span class="pill status-EA">"Pronto para finalizar"</span> }.into_any(),
                             (None, false) => view! { <span class="pill status-none">"Em preenchimento"</span> }.into_any(),
                         };
+                        let action = match (&r.submitted_at, r.items_answered, r.items_total) {
+                            (Some(_), _, _) => "Abrir",
+                            (None, a, t) if t > 0 && a == t => "Revisar e finalizar",
+                            (None, 0, _) => "Começar a responder",
+                            _ => "Continuar respondendo",
+                        };
+                        let primary = r.submitted_at.is_none() && !show_unit;
                         view! {
                             <tr>
                                 {show_unit.then(|| view! { <td><a href=href.clone()>{r.unit_name.clone()}</a></td> })}
-                                <td><a href=href>{r.title.clone()}</a></td>
+                                <td>
+                                    <a href=href.clone()>{r.title.clone()}</a>
+                                    <div class="row-action">
+                                        <a class=if primary { "btn primary small" } else { "btn small" } href=href>
+                                            {format!("{action} →")}
+                                        </a>
+                                    </div>
+                                </td>
                                 <td>{r.inspection_date.clone().unwrap_or_else(|| "—".into())}</td>
                                 <td>{r.due_date.clone().unwrap_or_else(|| "—".into())}</td>
                                 <td><Progress done=r.items_answered total=r.items_total /></td>
@@ -100,6 +114,11 @@ fn UnitHome(viewer: Viewer, reports: Vec<ReportSummary>) -> impl IntoView {
             </p>
             <section class="card">
                 <h2>"Relatórios da unidade"</h2>
+                <p class="muted">
+                    "Cada resposta fica salva assim que você clica em \"Enviar resposta\". Você pode "
+                    "fechar e voltar outro dia pelo mesmo link: clique em \"Continuar respondendo\" para "
+                    "seguir de onde parou. Quando todos os itens estiverem respondidos, finalize o relatório."
+                </p>
                 <ReportList token=token.clone() reports show_unit=false />
             </section>
             <details class="card">

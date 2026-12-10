@@ -60,6 +60,12 @@ fn ReportView(d: ReportDetail) -> impl IntoView {
     let is_gab = d.viewer.role.is_gab();
     let is_unit = matches!(d.viewer.role, Role::Unit { .. });
     let missing = s.items_total - s.items_answered;
+    // Primeiro item ainda sem resposta da unidade (ou da GAB), para continuar de onde parou.
+    let next_open = d
+        .items
+        .iter()
+        .find(|i| !i.responses.iter().any(|r| r.from_unit_or_gab))
+        .map(|i| format!("#item-{}", i.id));
 
     let sections = ["exigencia", "odontologia", "documento"]
         .into_iter()
@@ -113,7 +119,12 @@ fn ReportView(d: ReportDetail) -> impl IntoView {
                     {match &s.submitted_at {
                         Some(at) => view! { <span class="pill status-C">{format!("Finalizado em {at}")}</span> }.into_any(),
                         None if s.items_total == 0 => view! { <span class="pill status-none">"Sem itens"</span> }.into_any(),
-                        None if missing > 0 => view! { <span class="muted">{format!("Faltam {missing} item(ns) da unidade")}</span> }.into_any(),
+                        None if missing > 0 => view! {
+                            <span class="muted">{format!("Faltam {missing} item(ns) da unidade")}</span>
+                            {next_open.clone().map(|href| view! {
+                                <a class="btn primary" href=href rel="external">"Ir para o próximo item sem resposta ↓"</a>
+                            })}
+                        }.into_any(),
                         None => view! { <span class="pill status-EA">"Todos os itens respondidos"</span> }.into_any(),
                     }}
                     {(s.pending_requests > 0).then(|| view! {
