@@ -32,3 +32,6 @@ Desktop.ini
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Kubernetes secrets (deploy/k8s/secrets.env.example is the template)
+deploy/k8s/secrets.env

@@ -1,0 +1,32 @@
+# Entrada pública do sistema. Troque o domínio (2 lugares) e, se o cluster não
+# usar ingress-nginx, a ingressClassName e as anotações.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tofes
+  labels:
+    app.kubernetes.io/name: tofes
+  annotations:
+    # Anexos e PDFs de até 60 MB (o padrão do nginx é 1 MB).
+    nginx.ingress.kubernetes.io/proxy-body-size: 64m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+    # Com cert-manager instalado, descomente para gerar o certificado HTTPS:
+    # cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - tofes.exemplo.gov.br
+      secretName: tofes-tls
+  rules:
+    - host: tofes.exemplo.gov.br
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: tofes
+                port:
+                  name: http

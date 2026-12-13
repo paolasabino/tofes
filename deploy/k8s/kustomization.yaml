@@ -1,0 +1,38 @@
+# Deploy completo do tofes num namespace do Kubernetes:
+#   app (tofes) + Postgres (banco) + RustFS (armazenamento S3 dos anexos).
+#
+#   1. Troque `namespace` abaixo pelo namespace do cluster.
+#   2. Copie secrets.env.example para secrets.env e preencha as senhas.
+#   3. Ajuste o domínio em ingress.yaml e PUBLIC_URL em app.yaml.
+#   4. kubectl apply -k deploy/k8s
+#
+# Passo a passo completo em docs/kubernetes.md.
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: tofes
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: tofes
+    includeSelectors: false
+
+resources:
+  - postgres.yaml
+  - rustfs.yaml
+  - app.yaml
+  - ingress.yaml
+
+# Senhas: lidas de secrets.env (fora do git). O sufixo de hash no nome do
+# Secret faz os pods reiniciarem sozinhos quando uma senha muda.
+secretGenerator:
+  - name: tofes-secrets
+    envs:
+      - secrets.env
+
+# Imagem do app. Troque newTag para publicar outra versão
+# (ex.: o SHA do commit que o GitHub Actions publicou).
+images:
+  - name: ghcr.io/paolasabino/tofes
+    newTag: latest

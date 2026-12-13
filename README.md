@@ -76,6 +76,7 @@ stopping, and resetting data.
 | Postgres shell               | `& 'C:\Program Files\PostgreSQL\18\bin\psql.exe' -h localhost -U tofes` (password `tofes`) |
 | Release build                | `cargo leptos build --release`                             |
 | Build the production image   | `docker build -t tofes .`                                  |
+| Deploy to Kubernetes         | `kubectl apply -k deploy/k8s` — see [docs/kubernetes.md](docs/kubernetes.md) |
 
 ## Project layout
 
@@ -96,6 +97,8 @@ scripts/        Local environment scripts (setup, deploy, status)
 .local/         (git-ignored) local binaries, storage data, logs, the always-on build
 Dockerfile      Production image
 docker-compose.yml  Optional full stack in containers
+deploy/k8s/     Kubernetes manifests (app + Postgres + RustFS)
+.github/        CI: builds and publishes the image to ghcr.io
 ```
 
 ## Configuration

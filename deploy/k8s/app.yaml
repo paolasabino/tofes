@@ -1,0 +1,160 @@
+# O sistema tofes (servidor web + migrações do banco na inicialização).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tofes-config
+  labels:
+    app.kubernetes.io/name: tofes
+data:
+  # Endereço público, usado nos links de acesso das unidades e setores.
+  # Precisa ser o mesmo domínio do ingress.yaml.
+  PUBLIC_URL: https://tofes.exemplo.gov.br
+  S3_ENDPOINT: http://rustfs:9000
+  S3_REGION: us-east-1
+  S3_BUCKET: tofes
+  S3_FORCE_PATH_STYLE: "true"
+  RUST_LOG: info,tofes=info
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tofes
+  labels:
+    app.kubernetes.io/name: tofes
+spec:
+  selector:
+    app.kubernetes.io/name: tofes
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tofes
+  labels:
+    app.kubernetes.io/name: tofes
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tofes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tofes
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # Se a imagem no ghcr.io for privada, crie o secret (ver docs/kubernetes.md)
+      # e descomente:
+      # imagePullSecrets:
+      #   - name: ghcr
+      # Espera o banco e o RustFS: o app cria o bucket na inicialização e só
+      # tenta por ~30 s.
+      initContainers:
+        - name: wait-deps
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z -w 2 postgres 5432; do echo "aguardando postgres"; sleep 2; done
+              until wget -q -T 2 -O /dev/null http://rustfs:9000/health; do echo "aguardando rustfs"; sleep 2; done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+      containers:
+        - name: tofes
+          image: ghcr.io/paolasabino/tofes
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: tofes-config
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tofes-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgres://tofes:$(POSTGRES_PASSWORD)@postgres:5432/tofes
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: tofes-secrets
+                  key: RUSTFS_ACCESS_KEY
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: tofes-secrets
+                  key: RUSTFS_SECRET_KEY
+            - name: ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: tofes-secrets
+                  key: ADMIN_USER
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tofes-secrets
+                  key: ADMIN_PASSWORD
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # /healthz responde 200 só quando o banco e o armazenamento estão ok:
+          # serve para "pronto", mas não para "vivo" (um banco fora do ar não deve
+          # reiniciar o app).
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              # Uploads de até 60 MB ficam na memória enquanto são gravados.
+              memory: 768Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
