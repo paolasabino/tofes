@@ -114,4 +114,6 @@ The app reads these environment variables. Locally they come from `.env`
 | `S3_FORCE_PATH_STYLE`  | `true` for most self-hosted stores, `false` for AWS            |
 | `LEPTOS_SITE_ADDR`     | Address to listen on (`127.0.0.1:3000` for watch, `:8080` always-on, `0.0.0.0:8080` in Docker) |
 | `PUBLIC_URL`           | Address people use to reach the app, used to build the access links (default `http://<LEPTOS_SITE_ADDR>`) |
+| `ADMIN_USER`           | Login for the GAB panel (HTTP Basic)                           |
+| `ADMIN_PASSWORD`       | Password for the GAB panel. Without both, the panel is blocked |
 | `RUST_LOG`             | Log filter, e.g. `info,tofes=debug`                            |

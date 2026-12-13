@@ -20,6 +20,9 @@ services:
       S3_ACCESS_KEY_ID: tofes
       S3_SECRET_ACCESS_KEY: tofes-dev-secret
       S3_FORCE_PATH_STYLE: "true"
+      # Login do painel da GAB: defina ADMIN_PASSWORD no ambiente ou num .env ao lado.
+      ADMIN_USER: ${ADMIN_USER:-gab}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?defina ADMIN_PASSWORD}
       RUST_LOG: info,tofes=debug
     depends_on:
       db:

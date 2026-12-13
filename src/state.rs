@@ -13,6 +13,8 @@ pub struct AppState {
     pub storage: Storage,
     /// Endereço usado para montar os links de acesso mostrados no painel.
     pub public_url: String,
+    /// Login e senha do painel da GAB (ADMIN_USER / ADMIN_PASSWORD).
+    pub admin: Option<crate::server::admin_auth::AdminCredentials>,
 }
 
 impl AppState {

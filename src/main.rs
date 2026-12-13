@@ -37,11 +37,16 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("Painel da GAB: {public_url}/a/{gab}");
     }
 
+    let admin = tofes::server::admin_auth::AdminCredentials::from_env();
+    if admin.is_none() {
+        tracing::warn!("ADMIN_USER/ADMIN_PASSWORD not set: the GAB panel is blocked");
+    }
     let state = AppState {
         leptos_options,
         db,
         storage,
         public_url,
+        admin,
     };
     let routes = generate_route_list(App);
 
@@ -61,6 +66,10 @@ async fn main() -> anyhow::Result<()> {
             },
         )
         .fallback(leptos_axum::file_and_error_handler::<AppState, _>(shell))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            tofes::server::admin_auth::require_admin,
+        ))
         .with_state(state);
 
     tracing::info!("listening on http://{addr}");

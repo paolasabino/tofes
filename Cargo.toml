@@ -23,6 +23,7 @@ axum = { version = "0.8", optional = true, features = ["macros", "multipart"] }
 regex = { version = "1", optional = true }
 uuid = { version = "1", optional = true, features = ["serde"] }
 pdf-extract = { version = "0.12", optional = true }
+base64 = { version = "0.22", optional = true }
 tokio = { version = "1", optional = true, features = ["rt-multi-thread", "macros", "signal"] }
 sqlx = { version = "0.8", optional = true, default-features = false, features = [
     "runtime-tokio",
@@ -54,6 +55,7 @@ ssr = [
     "dep:regex",
     "dep:uuid",
     "dep:pdf-extract",
+    "dep:base64",
     "leptos/ssr",
     "leptos_meta/ssr",
     "leptos_router/ssr",

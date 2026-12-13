@@ -5,8 +5,11 @@ da Vigilância Sanitária, com continuidade de resposta pelos setores.
 
 ## Quem acessa e como
 
-Não há login: cada um recebe um **link próprio** (`/a/<código>`). O código decide o que a
-pessoa vê.
+Unidades e setores não têm login: cada um recebe um **link próprio** (`/a/<código>`). O
+código decide o que a pessoa vê. O **painel da GAB** pede, além do link, **login e senha**
+(janela do próprio navegador), definidos no servidor pelas variáveis `ADMIN_USER` e
+`ADMIN_PASSWORD`. Sem essas variáveis o painel fica bloqueado. O navegador guarda o login
+até ser fechado; para sair, feche todas as janelas do navegador.
 
 | Link de           | Vê                                   | Pode                                                         |
 | ----------------- | ------------------------------------ | ------------------------------------------------------------ |

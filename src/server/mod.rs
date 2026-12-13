@@ -2,6 +2,7 @@
 //! e leitura do texto dos relatórios.
 
 pub mod access;
+pub mod admin_auth;
 pub mod document;
 pub mod handlers;
 pub mod parser;
