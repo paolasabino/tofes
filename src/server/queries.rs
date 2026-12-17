@@ -211,6 +211,7 @@ struct ResponseRow {
     status: String,
     marked_sectors: Vec<String>,
     created_at: DateTime<Utc>,
+    updated_at: Option<DateTime<Utc>>,
 }
 
 /// Retorna `None` se o relatório não existe ou não é visível para quem acessa.
@@ -246,7 +247,7 @@ pub async fn report_detail(
     let responses = sqlx::query_as::<_, ResponseRow>(
         "select p.id, p.item_id, p.author_unit_id, p.author_sector,
                 u.name as unit_name, s.short_name as sector_name, s.color as sector_color,
-                p.author_name, p.body, p.responsible, p.deadline, p.status, p.marked_sectors, p.created_at
+                p.author_name, p.body, p.responsible, p.deadline, p.status, p.marked_sectors, p.created_at, p.updated_at
          from responses p
          left join units u on u.id = p.author_unit_id
          left join sectors s on s.code = p.author_sector
@@ -291,7 +292,7 @@ pub async fn report_detail(
             .push(RequestView { sector, answered });
     }
 
-    let can_delete = |r: &ResponseRow| match actor {
+    let can_change = |r: &ResponseRow| match actor {
         _ if actor.is_gab() => true,
         Actor::Unit { id, .. } => r.author_unit_id == Some(*id) && !submitted,
         Actor::Sector(s) => r.author_sector.as_deref() == Some(s.code.as_str()),
@@ -315,7 +316,9 @@ pub async fn report_detail(
             marked_sectors: r.marked_sectors.clone(),
             created_at: local_time(r.created_at),
             attachments: attachments.remove(&r.id).unwrap_or_default(),
-            can_delete: can_delete(r),
+            can_change: can_change(r),
+            author_sector: r.author_sector.clone().unwrap_or_default(),
+            updated_at: r.updated_at.map(local_time),
             from_unit_or_gab: r.author_unit_id.is_some() || r.author_sector.as_deref() == Some("gab"),
         });
     }

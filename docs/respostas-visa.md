@@ -52,6 +52,13 @@ até ser fechado; para sair, feche todas as janelas do navegador.
    Nenhuma resposta substitui outra: cada uma fica registrada com autor, data e cor do setor.
    Itens concluídos (C) não acionam setor.
 4. **Nível central**: a GAB e os setores podem responder qualquer item, mesmo sem marcação.
+   - **Editar resposta**: depois de enviada, a resposta pode ser corrigida por quem a enviou
+     (o mesmo link: a unidade, ou o setor) e pela GAB. Todos os campos podem mudar, inclusive
+     os setores acionados e os anexos (remover os enviados, acrescentar novos); as regras
+     de preenchimento são as mesmas da resposta nova. A resposta passa a mostrar "editada
+     em dd/mm/aaaa hh:mm". Desmarcar um setor que ainda não respondeu retira a demanda
+     dele; marcar um novo setor o aciona. Com o relatório finalizado, só a GAB edita as
+     respostas da unidade.
 5. **Finalizar**: quando todos os itens têm resposta, a unidade (ou a GAB) finaliza. Depois
    disso a unidade não altera mais; a GAB pode reabrir.
 

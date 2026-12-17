@@ -160,8 +160,13 @@ input, select, textarea {
 }
 textarea { resize: vertical; }
 input.link { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; background: #f8fafc; }
-fieldset.marks { border: 1px dashed #c5cdd6; border-radius: var(--radius); padding: 0.5rem 0.8rem 0.7rem; }
-fieldset.marks legend { font-weight: 600; font-size: 0.9rem; padding: 0 0.3rem; }
+fieldset.marks, fieldset.current-files { border: 1px dashed #c5cdd6; border-radius: var(--radius); padding: 0.5rem 0.8rem 0.7rem; }
+fieldset.marks legend, fieldset.current-files legend { font-weight: 600; font-size: 0.9rem; padding: 0 0.3rem; }
+fieldset.current-files label.check { display: flex; align-items: center; gap: 0.4rem; font-weight: normal; }
+/* Editar resposta: discreto no cartão, ao lado de "Excluir resposta". */
+.response details.edit-response { margin: 0.4rem 0 0; }
+.response details.edit-response > summary { display: inline; font-size: 0.85rem; }
+.response details.edit-response:not([open]) { display: inline-block; margin-right: 1rem; }
 label.chip-check {
   display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 0.35rem;
   border: 2px solid var(--c); border-radius: 1rem; padding: 0.15rem 0.7rem; margin: 0.2rem 0.3rem 0 0;

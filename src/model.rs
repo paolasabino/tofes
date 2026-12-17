@@ -94,7 +94,12 @@ pub struct ResponseView {
     pub marked_sectors: Vec<String>,
     pub created_at: String,
     pub attachments: Vec<Attachment>,
-    pub can_delete: bool,
+    /// Quem enviou a resposta (o mesmo link) e a GAB podem editar ou excluir.
+    pub can_change: bool,
+    /// Setor que assinou a resposta (vazio quando foi a unidade).
+    pub author_sector: String,
+    /// Quando foi editada pela última vez, se foi.
+    pub updated_at: Option<String>,
     /// Resposta da unidade ou da GAB (conta para o progresso da unidade).
     pub from_unit_or_gab: bool,
 }

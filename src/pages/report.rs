@@ -294,12 +294,20 @@ fn ItemCard(item: ItemView, ctx: Ctx) -> impl IntoView {
 #[component]
 fn ResponseCard(r: ResponseView, ctx: Ctx) -> impl IntoView {
     let delete = format!("{}/respostas/{}/excluir", ctx.base, r.id);
+    let edit = format!("{}/respostas/{}/editar", ctx.base, r.id);
     let token = ctx.token.clone();
+    // Na edição valem os setores de quem assinou a resposta, não de quem edita.
+    let edit_sectors: Vec<Sector> =
+        ctx.sectors.iter().filter(|s| s.code != r.author_sector).cloned().collect();
+    let stamp = match &r.updated_at {
+        Some(u) => format!("{} · {} · editada em {u}", r.author_name, r.created_at),
+        None => format!("{} · {}", r.author_name, r.created_at),
+    };
     view! {
-        <div class="response" style=format!("--c:{}", r.author_color)>
+        <div class="response" style=format!("--c:{}", r.author_color) id=format!("resposta-{}", r.id)>
             <div class="response-head">
                 <span class="author">{r.author_label.clone()}</span>
-                <span class="muted">{format!("{} · {}", r.author_name, r.created_at)}</span>
+                <span class="muted">{stamp}</span>
                 <StatusPill status=Some(r.status.clone()) />
             </div>
             <p class="body">{r.body.clone()}</p>
@@ -335,7 +343,14 @@ fn ResponseCard(r: ResponseView, ctx: Ctx) -> impl IntoView {
                         .collect_view()}
                 </ul>
             })}
-            {r.can_delete.then(|| view! {
+            {r.can_change.then(|| view! {
+                <ReplyForm
+                    action=edit
+                    sectors=edit_sectors
+                    open=false
+                    first=false
+                    initial=r.clone()
+                />
                 <ConfirmButton
                     action=delete
                     label="Excluir resposta"
@@ -360,30 +375,76 @@ fn mask_date(raw: &str) -> String {
     out
 }
 
+/// "Concluído em 10/12/2026" → "10/12/2026".
+fn date_of(deadline: &str) -> String {
+    deadline.rsplit(' ').next().map(mask_date).unwrap_or_default()
+}
+
+/// Formulário de resposta. Com `initial`, edita uma resposta já enviada.
 #[component]
-fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> impl IntoView {
-    let (status, set_status) = signal(String::new());
-    let (date, set_date) = signal(String::new());
+fn ReplyForm(
+    action: String,
+    sectors: Vec<Sector>,
+    open: bool,
+    first: bool,
+    #[prop(optional)] initial: Option<ResponseView>,
+) -> impl IntoView {
+    let editing = initial.is_some();
+    let init = initial.unwrap_or_else(|| ResponseView {
+        id: String::new(),
+        author_label: String::new(),
+        author_color: String::new(),
+        author_name: String::new(),
+        body: String::new(),
+        responsible: String::new(),
+        deadline: String::new(),
+        status: String::new(),
+        marked_sectors: Vec::new(),
+        created_at: String::new(),
+        attachments: Vec::new(),
+        can_change: false,
+        author_sector: String::new(),
+        updated_at: None,
+        from_unit_or_gab: false,
+    });
+    let (status, set_status) = signal(init.status.clone());
+    let (date, set_date) = signal(date_of(&init.deadline));
     let show_marks = move || matches!(status.get().as_str(), "EA" | "P");
     let date_label = move || match status.get().as_str() {
         "C" => "Concluído em",
         "EA" | "P" => "Solicitado em",
         _ => "Data",
     };
-    let summary = if first { "Responder este item" } else { "Acrescentar resposta" };
+    let summary = if editing {
+        "Editar resposta"
+    } else if first {
+        "Responder este item"
+    } else {
+        "Acrescentar resposta"
+    };
+    let class = if editing { "reply edit-response" } else { "reply" };
+    let submit = if editing { "Salvar alterações" } else { "Enviar resposta" };
+    let st = init.status.clone();
+    let marked = init.marked_sectors.clone();
+    let existing = init.attachments.clone();
     view! {
-        <details class="reply" open=open>
+        <details class=class open=open>
             <summary>{summary}</summary>
             <form method="post" action=action enctype="multipart/form-data" class="form">
                 <p class="hint">"Todos os campos são obrigatórios, exceto os anexos."</p>
                 <label>
                     "Resposta / ação corretiva realizada ou proposta"
-                    <textarea name="resposta" rows="4" required></textarea>
+                    <textarea name="resposta" rows="4" required>{init.body.clone()}</textarea>
                 </label>
                 <div class="row">
                     <label class="grow">
                         "Responsável"
-                        <input name="responsavel" required placeholder="Ex.: Enfermeira da unidade, Patrimônio" />
+                        <input
+                            name="responsavel"
+                            required
+                            placeholder="Ex.: Enfermeira da unidade, Patrimônio"
+                            value=init.responsible.clone()
+                        />
                     </label>
                     <label>
                         "Situação"
@@ -392,10 +453,10 @@ fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> i
                             required
                             on:change=move |ev| set_status.set(event_target_value(&ev))
                         >
-                            <option value="" disabled selected>"Selecione"</option>
-                            <option value="C">"C – Concluído"</option>
-                            <option value="EA">"EA – Em andamento"</option>
-                            <option value="P">"P – Pendente"</option>
+                            <option value="" disabled selected=st.is_empty()>"Selecione"</option>
+                            <option value="C" selected=st == "C">"C – Concluído"</option>
+                            <option value="EA" selected=st == "EA">"EA – Em andamento"</option>
+                            <option value="P" selected=st == "P">"P – Pendente"</option>
                         </select>
                     </label>
                     <label class:hidden=move || status.get().is_empty()>
@@ -421,17 +482,33 @@ fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> i
                     {sectors
                         .into_iter()
                         .map(|s| {
+                            let checked = marked.contains(&s.code);
                             view! {
                                 <label class="chip-check" style=format!("--c:{}", s.color)>
-                                    <input type="checkbox" name="setores" value=s.code />
+                                    <input type="checkbox" name="setores" value=s.code checked=checked />
                                     {s.short_name}
                                 </label>
                             }
                         })
                         .collect_view()}
                 </fieldset>
+                {(!existing.is_empty()).then(|| view! {
+                    <fieldset class="current-files">
+                        <legend>"Anexos enviados"</legend>
+                        <p class="hint">"Marque os que devem ser removidos."</p>
+                        {existing
+                            .into_iter()
+                            .map(|a| view! {
+                                <label class="check">
+                                    <input type="checkbox" name="remover_anexo" value=a.id />
+                                    {format!("Remover {} ({})", a.file_name, format_size(a.size_bytes))}
+                                </label>
+                            })
+                            .collect_view()}
+                    </fieldset>
+                })}
                 <label>
-                    "Anexos (fotos, memorandos, laudos) – opcional"
+                    {if editing { "Novos anexos – opcional" } else { "Anexos (fotos, memorandos, laudos) – opcional" }}
                     <span class="hint">"PDF, Word (.doc/.docx), PNG ou JPEG."</span>
                     <input
                         type="file"
@@ -443,9 +520,9 @@ fn ReplyForm(action: String, sectors: Vec<Sector>, open: bool, first: bool) -> i
                 <div class="row end">
                     <label class="grow">
                         "Seu nome"
-                        <input name="autor" required autocomplete="name" />
+                        <input name="autor" required autocomplete="name" value=init.author_name.clone() />
                     </label>
-                    <button type="submit" class="btn primary">"Enviar resposta"</button>
+                    <button type="submit" class="btn primary">{submit}</button>
                 </div>
             </form>
         </details>

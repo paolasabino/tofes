@@ -25,6 +25,7 @@ const MAX_UPLOAD: usize = 60 * 1024 * 1024;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/a/{token}/r/{id}/itens/{item}/respostas", post(add_response))
+        .route("/a/{token}/r/{id}/respostas/{response}/editar", post(edit_response))
         .route("/a/{token}/r/{id}/respostas/{response}/excluir", post(delete_response))
         .route("/a/{token}/r/{id}/itens", post(add_item))
         .route("/a/{token}/r/{id}/itens/{item}/editar", post(edit_item))
@@ -209,23 +210,26 @@ struct Upload {
     data: Vec<u8>,
 }
 
-async fn add_response(
-    State(st): State<AppState>,
-    Path((token, id, item)): Path<(String, Uuid, Uuid)>,
-    mut form: Multipart,
-) -> Res {
-    let actor = actor(&st, &token).await?;
-    let report = report_for(&st, &actor, id).await?;
-    item_in_report(&st, item, id).await?;
-    if actor.unit_id().is_some() && report.submitted {
-        return Err(AppError::bad(
-            "Este relatório já foi finalizado. Peça à Gerência da Atenção Básica para reabri-lo.",
-        ));
-    }
+/// Campos do formulário de resposta, já validados.
+struct ResponseForm {
+    author: String,
+    body: String,
+    responsible: String,
+    status: String,
+    deadline: String,
+    marked: Vec<String>,
+    uploads: Vec<Upload>,
+    /// Anexos existentes marcados para remoção (só na edição).
+    remove: Vec<Uuid>,
+}
 
+/// Lê e valida o formulário de resposta. `own_sector` é o setor que assina a
+/// resposta: ele não aciona a si mesmo.
+async fn read_response_form(form: &mut Multipart, own_sector: Option<&str>) -> Res<ResponseForm> {
     let mut fields: HashMap<String, String> = HashMap::new();
     let mut marked: Vec<String> = Vec::new();
     let mut uploads: Vec<Upload> = Vec::new();
+    let mut remove: Vec<Uuid> = Vec::new();
     while let Some(f) = form.next_field().await? {
         let name = f.name().unwrap_or_default().to_string();
         if name == "anexos" {
@@ -246,6 +250,10 @@ async fn add_response(
             let code = f.text().await?;
             if SECTOR_CODES.contains(&code.as_str()) && !marked.contains(&code) {
                 marked.push(code);
+            }
+        } else if name == "remover_anexo" {
+            if let Ok(id) = f.text().await?.trim().parse::<Uuid>() {
+                remove.push(id);
             }
         } else {
             let value = f.text().await?;
@@ -276,9 +284,85 @@ async fn add_response(
     if status == "C" {
         marked.clear(); // demandas concluídas não acionam outros setores
     }
-    if let Some(me) = actor.sector_code() {
+    if let Some(me) = own_sector {
         marked.retain(|c| c != me); // quem responde não aciona a si mesmo
     }
+    Ok(ResponseForm { author, body, responsible, status, deadline, marked, uploads, remove })
+}
+
+/// Grava os anexos no armazenamento e no banco. `tag` diferencia os nomes dos
+/// arquivos enviados em momentos diferentes para a mesma resposta.
+async fn store_uploads(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    report: Uuid,
+    response: Uuid,
+    uploads: Vec<Upload>,
+    tag: &str,
+) -> Res<()> {
+    for (n, up) in uploads.into_iter().enumerate() {
+        let key = format!("anexos/{report}/{response}/{tag}{}-{}", n + 1, safe_file_name(&up.name));
+        let size = up.data.len() as i64;
+        st.storage
+            .put(&key, up.data, &up.content_type)
+            .await
+            .map_err(|e| anyhow::anyhow!("upload of {key} failed: {e}"))?;
+        sqlx::query(
+            "insert into attachments (response_id, storage_key, file_name, content_type, size_bytes)
+             values ($1, $2, $3, $4, $5)",
+        )
+        .bind(response)
+        .bind(&key)
+        .bind(&up.name)
+        .bind(&up.content_type)
+        .bind(size)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Aciona os setores no item; quem já tinha respondido volta a ficar pendente.
+async fn request_sectors(conn: &mut sqlx::PgConnection, item: Uuid, codes: &[String]) -> Res<()> {
+    for code in codes {
+        sqlx::query(
+            "insert into sector_requests (item_id, sector) values ($1, $2)
+             on conflict (item_id, sector) do update set answered_at = null, created_at = now()",
+        )
+        .bind(item)
+        .bind(code)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Marcações que nenhuma resposta faz mais e que ninguém respondeu deixam de existir.
+async fn drop_orphan_requests(conn: &mut sqlx::PgConnection, item: Uuid) -> Res<()> {
+    sqlx::query(
+        "delete from sector_requests q where q.item_id = $1 and q.answered_at is null
+         and not exists (select 1 from responses r where r.item_id = q.item_id and q.sector = any(r.marked_sectors))",
+    )
+    .bind(item)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+async fn add_response(
+    State(st): State<AppState>,
+    Path((token, id, item)): Path<(String, Uuid, Uuid)>,
+    mut form: Multipart,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    let report = report_for(&st, &actor, id).await?;
+    item_in_report(&st, item, id).await?;
+    if actor.unit_id().is_some() && report.submitted {
+        return Err(AppError::bad(
+            "Este relatório já foi finalizado. Peça à Gerência da Atenção Básica para reabri-lo.",
+        ));
+    }
+    let f = read_response_form(&mut form, actor.sector_code()).await?;
 
     let mut tx = st.db.begin().await?;
     let response_id: Uuid = sqlx::query_scalar(
@@ -289,45 +373,16 @@ async fn add_response(
     .bind(item)
     .bind(actor.unit_id())
     .bind(actor.sector_code())
-    .bind(&author)
-    .bind(&body)
-    .bind(&responsible)
-    .bind(&deadline)
-    .bind(&status)
-    .bind(&marked)
+    .bind(&f.author)
+    .bind(&f.body)
+    .bind(&f.responsible)
+    .bind(&f.deadline)
+    .bind(&f.status)
+    .bind(&f.marked)
     .fetch_one(&mut *tx)
     .await?;
-
-    for (n, up) in uploads.into_iter().enumerate() {
-        let key = format!("anexos/{id}/{response_id}/{}-{}", n + 1, safe_file_name(&up.name));
-        let size = up.data.len() as i64;
-        st.storage
-            .put(&key, up.data, &up.content_type)
-            .await
-            .map_err(|e| anyhow::anyhow!("upload of {key} failed: {e}"))?;
-        sqlx::query(
-            "insert into attachments (response_id, storage_key, file_name, content_type, size_bytes)
-             values ($1, $2, $3, $4, $5)",
-        )
-        .bind(response_id)
-        .bind(&key)
-        .bind(&up.name)
-        .bind(&up.content_type)
-        .bind(size)
-        .execute(&mut *tx)
-        .await?;
-    }
-
-    for code in &marked {
-        sqlx::query(
-            "insert into sector_requests (item_id, sector) values ($1, $2)
-             on conflict (item_id, sector) do update set answered_at = null, created_at = now()",
-        )
-        .bind(item)
-        .bind(code)
-        .execute(&mut *tx)
-        .await?;
-    }
+    store_uploads(&st, &mut tx, id, response_id, f.uploads, "").await?;
+    request_sectors(&mut tx, item, &f.marked).await?;
 
     if let Some(code) = actor.sector_code() {
         sqlx::query(
@@ -343,28 +398,99 @@ async fn add_response(
     Ok(back(&token, id, Some(item)))
 }
 
+/// Uma resposta do relatório, com quem a enviou.
+struct ResponseOwner {
+    item: Uuid,
+    author_unit: Option<Uuid>,
+    author_sector: Option<String>,
+}
+
+async fn response_in_report(st: &AppState, response: Uuid, report: Uuid) -> Res<ResponseOwner> {
+    let (item, author_unit, author_sector) = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<String>)>(
+        "select p.item_id, p.author_unit_id, p.author_sector from responses p
+         join items i on i.id = p.item_id where p.id = $1 and i.report_id = $2",
+    )
+    .bind(response)
+    .bind(report)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(AppError::not_found)?;
+    Ok(ResponseOwner { item, author_unit, author_sector })
+}
+
+/// Quem enviou a resposta (o mesmo link) e a GAB podem editá-la ou excluí-la.
+/// A unidade perde esse direito quando o relatório é finalizado.
+fn can_change_response(actor: &Actor, report: &ReportMeta, owner: &ResponseOwner) -> bool {
+    actor.is_gab()
+        || (owner.author_unit.is_some() && owner.author_unit == actor.unit_id() && !report.submitted)
+        || (owner.author_sector.is_some() && owner.author_sector.as_deref() == actor.sector_code())
+}
+
+async fn edit_response(
+    State(st): State<AppState>,
+    Path((token, id, response)): Path<(String, Uuid, Uuid)>,
+    mut form: Multipart,
+) -> Res {
+    let actor = actor(&st, &token).await?;
+    let report = report_for(&st, &actor, id).await?;
+    let owner = response_in_report(&st, response, id).await?;
+    if !can_change_response(&actor, &report, &owner) {
+        return Err(AppError::forbidden());
+    }
+    // As regras de acionamento valem para quem assina a resposta, não para quem edita.
+    let f = read_response_form(&mut form, owner.author_sector.as_deref()).await?;
+
+    let previous: Vec<String> = sqlx::query_scalar("select marked_sectors from responses where id = $1")
+        .bind(response)
+        .fetch_one(&st.db)
+        .await?;
+    let newly_marked: Vec<String> =
+        f.marked.iter().filter(|c| !previous.contains(c)).cloned().collect();
+
+    let mut tx = st.db.begin().await?;
+    sqlx::query(
+        "update responses set author_name = $2, body = $3, responsible = $4, deadline = $5,
+                status = $6, marked_sectors = $7, updated_at = now()
+         where id = $1",
+    )
+    .bind(response)
+    .bind(&f.author)
+    .bind(&f.body)
+    .bind(&f.responsible)
+    .bind(&f.deadline)
+    .bind(&f.status)
+    .bind(&f.marked)
+    .execute(&mut *tx)
+    .await?;
+
+    let removed_keys: Vec<String> = sqlx::query_scalar(
+        "delete from attachments where response_id = $1 and id = any($2) returning storage_key",
+    )
+    .bind(response)
+    .bind(&f.remove)
+    .fetch_all(&mut *tx)
+    .await?;
+    let tag = format!("{}-", sqlx::types::chrono::Utc::now().timestamp_millis());
+    store_uploads(&st, &mut tx, id, response, f.uploads, &tag).await?;
+
+    request_sectors(&mut tx, owner.item, &newly_marked).await?;
+    drop_orphan_requests(&mut tx, owner.item).await?;
+    tx.commit().await?;
+    remove_objects(&st, removed_keys).await;
+    Ok(back(&token, id, Some(owner.item)))
+}
+
 async fn delete_response(
     State(st): State<AppState>,
     Path((token, id, response)): Path<(String, Uuid, Uuid)>,
 ) -> Res {
     let actor = actor(&st, &token).await?;
     let report = report_for(&st, &actor, id).await?;
-    let (item, author_unit, author_sector) = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<String>)>(
-        "select p.item_id, p.author_unit_id, p.author_sector from responses p
-         join items i on i.id = p.item_id where p.id = $1 and i.report_id = $2",
-    )
-    .bind(response)
-    .bind(id)
-    .fetch_optional(&st.db)
-    .await?
-    .ok_or_else(AppError::not_found)?;
-
-    let allowed = actor.is_gab()
-        || (author_unit.is_some() && author_unit == actor.unit_id() && !report.submitted)
-        || (author_sector.is_some() && author_sector.as_deref() == actor.sector_code());
-    if !allowed {
+    let owner = response_in_report(&st, response, id).await?;
+    if !can_change_response(&actor, &report, &owner) {
         return Err(AppError::forbidden());
     }
+    let (item, author_sector) = (owner.item, owner.author_sector);
 
     let keys = attachment_keys_where(
         &st,
@@ -377,14 +503,7 @@ async fn delete_response(
         .bind(response)
         .execute(&mut *tx)
         .await?;
-    // Marcações que só esta resposta fazia e que ninguém respondeu deixam de existir.
-    sqlx::query(
-        "delete from sector_requests q where q.item_id = $1 and q.answered_at is null
-         and not exists (select 1 from responses r where r.item_id = q.item_id and q.sector = any(r.marked_sectors))",
-    )
-    .bind(item)
-    .execute(&mut *tx)
-    .await?;
+    drop_orphan_requests(&mut tx, item).await?;
     // Se o setor apagou sua única resposta, a demanda volta a ficar pendente.
     if let Some(code) = &author_sector {
         sqlx::query(
